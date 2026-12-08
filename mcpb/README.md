@@ -97,8 +97,8 @@ as the credential for those API requests.
 
 Separately, the Screenly CLI initializes [Sentry](https://sentry.io) crash reporting on
 startup (including when run as this extension). If the process panics, diagnostic details
-such as the stack trace and device/OS context may be sent to Sentry's ingest endpoint
-(`*.ingest.sentry.io`). This is used for reliability debugging, not product analytics.
+such as the stack trace and device/OS context may be sent to Screenly's self-hosted Sentry
+(`sentry.srly.io`). This is used for reliability debugging, not product analytics.
 Screenly's handling of that data is covered by the privacy policy linked above.
 
 ## Support
