@@ -29,7 +29,7 @@ fn main() {
         SimpleLogger::new().with_level(log_level).init().unwrap();
     }
 
-    let _sentry_dsn = "https://891eb4b6f8ff4f959fd76a587d9ab302@o4505481987489792.ingest.sentry.io/4505482139140096";
+    let _sentry_dsn = "https://456e5b778e1f09aaaff0fd3e2da556a5@sentry.srly.io/17";
 
     let _guard = sentry::init((
         _sentry_dsn,
