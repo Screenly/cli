@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 pub use libedgeapp::MOCK_DATA_FILENAME;
-use libedgeapp::{AppSource, EdgeServer, Metadata, MockData, ServeRequest, ServerConfig};
+use libedgeapp::{AppSource, EdgeServer, Event, Metadata, MockData, ServeRequest, ServerConfig};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::api::edge_app::setting::SettingType;
 use crate::commands::edge_app::manifest::EdgeAppManifest;
@@ -21,15 +22,45 @@ const CLI_CORS_PROXY_URL: &str = "http://127.0.0.1:8080";
 ///
 /// `mock-data.yml` is re-read on every `screenly.js` request so edits show up
 /// on reload; without it `screenly.js` 404s and a hint is printed.
+///
+/// `screenly.signalReadyForRendering()` and `screenly.signalAbort()` are
+/// reported in the terminal, once per page load, so developers can see what
+/// a player would do with their app.
 pub async fn run_server(
     path: &Path,
     secrets: Vec<(String, String)>,
 ) -> Result<String, anyhow::Error> {
+    let (url, mut events) = start_emulator(path, secrets).await?;
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            println!("{}", describe_event(&event));
+        }
+    });
+    Ok(url)
+}
+
+fn describe_event(event: &Event) -> &'static str {
+    match event {
+        Event::ReadyForRender { .. } => {
+            "Edge App signalled ready (signalReadyForRendering): a player would now show it."
+        }
+        Event::Aborted { .. } => {
+            "Edge App signalled abort (signalAbort): a player would skip it and not show it."
+        }
+    }
+}
+
+async fn start_emulator(
+    path: &Path,
+    secrets: Vec<(String, String)>,
+) -> Result<(String, UnboundedReceiver<Event>), anyhow::Error> {
     let dir = path.to_path_buf();
     let mock_path = dir.join(MOCK_DATA_FILENAME);
     let config = ServerConfig {
         cors_proxy_url: CLI_CORS_PROXY_URL.to_owned(),
-        signal_endpoints: false,
+        // Real endpoints, so the signals reach us; a reload re-arms them.
+        signal_endpoints: true,
+        rearm_on_load: true,
         mock_data: Some(Arc::new(move |_app: &str| read_mock_data(&mock_path))),
         ..Default::default()
     };
@@ -38,17 +69,22 @@ pub async fn run_server(
     // when its handle is dropped, so an early return after it would leak a
     // listener.
     let source = AppSource::directory(&dir)?;
-    let (server, _events) = EdgeServer::start(config, Metadata::emulator_default()).await?;
+    let (server, events) = EdgeServer::start(config, Metadata::emulator_default()).await?;
     let served = server.serve(ServeRequest {
         name: dir.display().to_string(),
         entrypoint: "index.html".to_owned(),
-        ready_signal: false,
+        // The emulator never holds the page back; this only makes the first
+        // ready signal per load count, so it can be reported.
+        ready_signal: true,
         source,
         settings: BTreeMap::new(),
         secrets: secrets.into_iter().collect(),
     });
 
-    Ok(server.base_url(&served.id).trim_end_matches('/').to_owned())
+    Ok((
+        server.base_url(&served.id).trim_end_matches('/').to_owned(),
+        events,
+    ))
 }
 
 fn read_mock_data(path: &Path) -> Option<MockData> {
@@ -244,7 +280,8 @@ settings:
         assert!(content.contains("cors_proxy_url: \"http://127.0.0.1:8080\""));
         assert!(content.contains("signalReadyForRendering: function()"));
         assert!(content.contains("signalAbort: function()"));
-        assert!(!content.contains("fetch("));
+        assert!(content.contains("/edge/abort/"));
+        assert!(content.contains("/edge/ready/"));
     }
 
     #[tokio::test]
@@ -296,6 +333,48 @@ settings:
         // Verify the Content-Type header is correct
         let content_type = resp.headers().get("content-type").unwrap();
         assert_eq!(content_type, "application/javascript");
+    }
+
+    /// Pulls the URL `screenly.js` posts to for `signal` ("ready"/"abort").
+    fn signal_url(js: &str, signal: &str) -> String {
+        let marker = format!("/edge/{signal}/");
+        let at = js.find(&marker).unwrap();
+        let start = js[..at].rfind('"').unwrap() + 1;
+        let end = at + js[at..].find('"').unwrap();
+        js[start..end].to_owned()
+    }
+
+    #[tokio::test]
+    async fn test_server_should_report_ready_and_abort_once_per_page_load() {
+        let dir = setup_temp_dir_with_mock_data();
+        let (address, mut events) = start_emulator(dir.path(), vec![]).await.unwrap();
+        let client = reqwest::Client::new();
+
+        for _load in 0..2 {
+            let js = client
+                .get(format!("{address}/screenly.js?version=1"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            for signal in ["ready", "abort", "abort"] {
+                let resp = client.post(signal_url(&js, signal)).send().await.unwrap();
+                assert_eq!(resp.status(), 200);
+            }
+            assert!(matches!(events.recv().await, Some(Event::ReadyForRender { .. })));
+            assert!(matches!(events.recv().await, Some(Event::Aborted { .. })));
+            assert!(events.try_recv().is_err(), "second abort must not be reported");
+        }
+    }
+
+    #[test]
+    fn test_describe_event_explains_what_a_player_would_do() {
+        let abort = describe_event(&Event::Aborted { name: "x".into() });
+        assert!(abort.contains("signalAbort") && abort.contains("skip"));
+        let ready = describe_event(&Event::ReadyForRender { name: "x".into() });
+        assert!(ready.contains("signalReadyForRendering") && ready.contains("show"));
     }
 
     #[test]
