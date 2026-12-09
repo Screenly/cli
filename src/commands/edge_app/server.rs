@@ -363,9 +363,15 @@ settings:
                 let resp = client.post(signal_url(&js, signal)).send().await.unwrap();
                 assert_eq!(resp.status(), 200);
             }
-            assert!(matches!(events.recv().await, Some(Event::ReadyForRender { .. })));
+            assert!(matches!(
+                events.recv().await,
+                Some(Event::ReadyForRender { .. })
+            ));
             assert!(matches!(events.recv().await, Some(Event::Aborted { .. })));
-            assert!(events.try_recv().is_err(), "second abort must not be reported");
+            assert!(
+                events.try_recv().is_err(),
+                "second abort must not be reported"
+            );
         }
     }
 
