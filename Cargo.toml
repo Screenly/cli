@@ -48,10 +48,10 @@ strum_macros = "0.27"
 temp-env = "0.3.6"
 term = "1.1.0"
 thiserror = "2.0.12"
-tokio = { version = "1.32.0", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1.32.0", features = ["rt-multi-thread", "macros", "sync"] }
 tokio-stream = "0.1.14"
 walkdir = "2.3.3"
-warp = "0.3"
+libedgeapp = { git = "https://github.com/Screenly/libedgeapp", rev = "d6dfae66c3593ac28e1279bffa59b3ffae60095f" }
 
 # MCP server dependencies
 rmcp = { version = "2.1", default-features = false, features = ["macros", "server", "schemars", "transport-io"] }

@@ -34,7 +34,11 @@
 
             src = lib.cleanSource ./.;
 
-            cargoLock.lockFile = ./Cargo.lock;
+            cargoLock = {
+              lockFile = ./Cargo.lock;
+              # libedgeapp is a git dependency pinned by rev in Cargo.lock.
+              allowBuiltinFetchGit = true;
+            };
 
             nativeBuildInputs = [
               pkg-config

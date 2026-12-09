@@ -1,235 +1,106 @@
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, HashMap};
+use std::fs;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::{fs, str};
 
 use anyhow::Result;
-use futures::future::{self, BoxFuture, FutureExt};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map as JsonMap, Value as JsonValue};
-use warp::reject::Reject;
-use warp::{Filter, Rejection, Reply};
+pub use libedgeapp::MOCK_DATA_FILENAME;
+use libedgeapp::{AppSource, EdgeServer, Event, Metadata, MockData, ServeRequest, ServerConfig};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::api::edge_app::setting::SettingType;
 use crate::commands::edge_app::manifest::EdgeAppManifest;
 use crate::commands::edge_app::EdgeAppCommand;
-use crate::commands::ignorer::Ignorer;
 use crate::commands::serde_utils::format_yaml;
 use crate::commands::CommandError;
 
-pub const MOCK_DATA_FILENAME: &str = "mock-data.yml";
+/// The CLI has always pointed `cors_proxy_url` here; players use 3030.
+const CLI_CORS_PROXY_URL: &str = "http://127.0.0.1:8080";
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub enum Value {
-    Str(String),
-    Array(Vec<String>),
-}
-
+/// Starts the Edge App emulator on a free loopback port and returns the URL of
+/// the app's root (`http://127.0.0.1:<port>/edge/<id>`).
+///
+/// `mock-data.yml` is re-read on every `screenly.js` request so edits show up
+/// on reload; without it `screenly.js` 404s and a hint is printed.
+///
+/// `screenly.signalReadyForRendering()` and `screenly.signalAbort()` are
+/// reported in the terminal, once per page load, so developers can see what
+/// a player would do with their app.
 pub async fn run_server(
     path: &Path,
     secrets: Vec<(String, String)>,
 ) -> Result<String, anyhow::Error> {
-    let secrets_val = secrets
-        .iter()
-        .map(|(k, v)| (k.clone(), Value::Str(v.clone())))
-        .collect::<Vec<(_, _)>>();
-
-    let dir_path = Arc::new(path.to_path_buf());
-
-    let ignorer = Arc::new(Ignorer::new(&*dir_path)?);
-
-    let directory = warp::path("edge")
-        .and(warp::path("1"))
-        .and(warp::fs::dir(dir_path.as_path().to_owned()))
-        .and_then(
-            move |file: warp::filters::fs::File| -> BoxFuture<'static, Result<_, Rejection>> {
-                if ignorer.is_ignored(file.path()) {
-                    future::err(warp::reject::not_found()).boxed()
-                } else {
-                    future::ok(file).boxed()
-                }
-            },
-        );
-
-    let secrets_map: Vec<(_, _)> = secrets_val.into_iter().collect();
-    let secrets_clone = secrets_map;
-
-    let virtual_file = warp::path("edge")
-        .and(warp::path("1"))
-        .and(warp::path("screenly.js"))
-        .and(warp::query::<HashMap<String, String>>())
-        .and_then({
-            move |params: HashMap<String, String>| {
-                let dir_path = dir_path.clone();
-                let secrets_clone = secrets_clone.clone();
-                async move {
-                    if let Some(version) = params.get("version") {
-                        if version == "1" {
-                            return generate_content(dir_path, &secrets_clone).await;
-                        }
-                    }
-                    Err(warp::reject::not_found())
-                }
-            }
-        });
-
-    let routes = directory.or(virtual_file);
-
-    let server = warp::serve(routes);
-    let addr: std::net::SocketAddr = ([127, 0, 0, 1], 0).into();
-
-    let (addr, server_future) = server.bind_ephemeral(addr);
-
-    tokio::task::spawn(server_future);
-
-    Ok(format!("http://{addr}/edge/1"))
+    let (url, mut events) = start_emulator(path, secrets).await?;
+    tokio::spawn(async move {
+        while let Some(event) = events.recv().await {
+            println!("{}", describe_event(&event));
+        }
+    });
+    Ok(url)
 }
 
-#[derive(Debug)]
-#[allow(dead_code)]
-struct WarpError(#[allow(dead_code)] anyhow::Error);
-
-impl Reject for WarpError {}
-
-#[derive(Debug, Deserialize, Serialize, Clone)]
-pub struct Metadata {
-    coordinates: Vec<String>,
-    hardware: String,
-    hostname: String,
-    location: String,
-    screen_name: String,
-    tags: Vec<String>,
-}
-impl Default for Metadata {
-    fn default() -> Self {
-        Metadata {
-            coordinates: vec!["37.3861".to_string(), "-122.0839".to_string()],
-            hardware: "x86".to_string(),
-            hostname: "srly-t6kb0ta1jrd9o0w".to_string(),
-            location: "Silicon Valley, USA".to_string(),
-            screen_name: "Code Cafe Display".to_string(),
-            tags: vec!["All Screens".to_string()],
+fn describe_event(event: &Event) -> &'static str {
+    match event {
+        Event::ReadyForRender { .. } => {
+            "Edge App signalled ready (signalReadyForRendering): a player would now show it."
+        }
+        Event::Aborted { .. } => {
+            "Edge App signalled abort (signalAbort): a player would skip it and not show it."
         }
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
-struct MockData {
-    metadata: Metadata,
-    settings: HashMap<String, String>,
-}
-
-async fn generate_content(
-    dir_path: Arc<PathBuf>,
-    secrets: &[(String, Value)],
-) -> Result<impl Reply, Rejection> {
-    let file_path = dir_path.join(MOCK_DATA_FILENAME);
-
-    let content = if file_path.exists() {
-        fs::read_to_string(&file_path).unwrap_or("".to_string())
-    } else {
-        eprintln!(
-            "Mock data does not exist. Use \"screenly edge-app run --generate-mock-data\" to create mock data."
-        );
-        return Err(warp::reject::not_found());
-    };
-    let data: MockData = match serde_yaml::from_str(&content) {
-        Ok(data) => data,
-        Err(e) => {
-            eprintln!("Failed to parse mock data: {e}");
-            return Err(warp::reject::not_found());
-        }
+async fn start_emulator(
+    path: &Path,
+    secrets: Vec<(String, String)>,
+) -> Result<(String, UnboundedReceiver<Event>), anyhow::Error> {
+    let dir = path.to_path_buf();
+    let mock_path = dir.join(MOCK_DATA_FILENAME);
+    let config = ServerConfig {
+        cors_proxy_url: CLI_CORS_PROXY_URL.to_owned(),
+        // Real endpoints, so the signals reach us; a reload re-arms them.
+        signal_endpoints: true,
+        rearm_on_load: true,
+        mock_data: Some(Arc::new(move |_app: &str| read_mock_data(&mock_path))),
+        ..Default::default()
     };
 
-    let js_output = format_js(data, secrets);
+    // Everything that can fail goes before `start`: the server keeps running
+    // when its handle is dropped, so an early return after it would leak a
+    // listener.
+    let source = AppSource::directory(&dir)?;
+    let (server, events) = EdgeServer::start(config, Metadata::emulator_default()).await?;
+    let served = server.serve(ServeRequest {
+        name: dir.display().to_string(),
+        entrypoint: "index.html".to_owned(),
+        // The emulator never holds the page back; this only makes the first
+        // ready signal per load count, so it can be reported.
+        ready_signal: true,
+        source,
+        settings: BTreeMap::new(),
+        secrets: secrets.into_iter().collect(),
+    });
 
-    Ok(warp::reply::with_header(
-        js_output,
-        "content-type",
-        "application/javascript",
+    Ok((
+        server.base_url(&served.id).trim_end_matches('/').to_owned(),
+        events,
     ))
 }
 
-fn format_js(data: MockData, secrets: &[(String, Value)]) -> String {
-    let mut settings: Vec<(String, Value)> = data
-        .settings
-        .into_iter()
-        .map(|(k, v)| (k, Value::Str(v)))
-        .collect();
-
-    settings.extend(secrets.iter().map(|(k, v)| (k.clone(), v.clone())));
-    settings.sort_by_key(|a| a.0.clone());
-
-    format!(
-        "var screenly = {{\n{metadata},\n{settings},\n{cors_proxy},\n    signalReadyForRendering: function() {{}}\n}};",
-        metadata = format_section("metadata", &hashmap_from_metadata(&data.metadata)),
-        settings = format_section("settings", &settings),
-        cors_proxy = "    cors_proxy_url: \"http://127.0.0.1:8080\""
-    )
-}
-
-fn hashmap_from_metadata(metadata: &Metadata) -> Vec<(String, Value)> {
-    let result = vec![
-        (
-            "coordinates".to_string(),
-            Value::Array(metadata.coordinates.clone()),
-        ),
-        (
-            "hardware".to_string(),
-            Value::Str(metadata.hardware.clone()),
-        ),
-        (
-            "hostname".to_string(),
-            Value::Str(metadata.hostname.clone()),
-        ),
-        (
-            "location".to_string(),
-            Value::Str(metadata.location.clone()),
-        ),
-        (
-            "screen_name".to_string(),
-            Value::Str(metadata.screen_name.clone()),
-        ),
-        (
-            "tags".to_string(),
-            Value::Array(
-                metadata
-                    .tags
-                    .iter()
-                    .map(|tag| tag.to_string())
-                    .collect::<Vec<String>>(),
-            ),
-        ),
-    ];
-    result
-}
-
-fn format_section(section_name: &str, items: &[(String, Value)]) -> String {
-    // Build the inner object: { "key": <json>, ... }
-    let mut inner_object = JsonMap::new();
-
-    for (key, value) in items.iter() {
-        match value {
-            Value::Str(text) => {
-                inner_object.insert(key.clone(), JsonValue::String(text.clone()));
-            }
-            Value::Array(list) => {
-                let json_array = list
-                    .iter()
-                    .cloned()
-                    .map(JsonValue::String)
-                    .collect::<Vec<_>>();
-                inner_object.insert(key.clone(), JsonValue::Array(json_array));
-            }
+fn read_mock_data(path: &Path) -> Option<MockData> {
+    let Ok(content) = fs::read_to_string(path) else {
+        eprintln!(
+            "Mock data does not exist. Use \"screenly edge-app run --generate-mock-data\" to create mock data."
+        );
+        return None;
+    };
+    match MockData::from_yaml(&content) {
+        Ok(data) => Some(data),
+        Err(e) => {
+            eprintln!("Failed to parse mock data: {e}");
+            None
         }
     }
-
-    format!(
-        "{}: {}",
-        section_name,
-        serde_json::to_string_pretty(&JsonValue::Object(inner_object))
-            .expect("Failed to serialize to JSON")
-    )
 }
 
 impl EdgeAppCommand {
@@ -309,7 +180,7 @@ impl EdgeAppCommand {
             return Ok(());
         }
 
-        let default_metadata = Metadata::default();
+        let default_metadata = Metadata::emulator_default();
 
         let mut settings: HashMap<String, serde_yaml::Value> = HashMap::new();
         for setting in &manifest.settings {
@@ -400,31 +271,17 @@ settings:
             .await
             .unwrap();
         let content = resp.text().await.unwrap();
-        let expected_content = r#"var screenly = {
-metadata: {
-  "coordinates": [
-    "37.3861",
-    "-122.0839"
-  ],
-  "hardware": "x86",
-  "hostname": "srly-t6kb0ta1jrd9o0w",
-  "location": "Silicon Valley, USA",
-  "screen_name": "Code Cafe Display",
-  "tags": [
-    "All Screens"
-  ]
-},
-settings: {
-  "enable_analytics": "true",
-  "key": "value",
-  "multi_line": "This is a\nmulti-line\nstring.\n",
-  "override_timezone": "",
-  "tag_manager_id": ""
-},
-    cors_proxy_url: "http://127.0.0.1:8080",
-    signalReadyForRendering: function() {}
-};"#;
-        assert_eq!(content, expected_content);
+        assert!(content.starts_with("var screenly = {"));
+        assert!(content.contains("\"screen_name\": \"Code Cafe Display\""));
+        assert!(content.contains("\"tags\": [\n    \"All Screens\"\n  ]"));
+        assert!(content.contains("\"enable_analytics\": \"true\""));
+        assert!(content.contains("\"key\": \"value\""));
+        assert!(content.contains("\"multi_line\": \"This is a\\nmulti-line\\nstring.\\n\""));
+        assert!(content.contains("cors_proxy_url: \"http://127.0.0.1:8080\""));
+        assert!(content.contains("signalReadyForRendering: function()"));
+        assert!(content.contains("signalAbort: function()"));
+        assert!(content.contains("/edge/abort/"));
+        assert!(content.contains("/edge/ready/"));
     }
 
     #[tokio::test]
@@ -476,6 +333,54 @@ settings: {
         // Verify the Content-Type header is correct
         let content_type = resp.headers().get("content-type").unwrap();
         assert_eq!(content_type, "application/javascript");
+    }
+
+    /// Pulls the URL `screenly.js` posts to for `signal` ("ready"/"abort").
+    fn signal_url(js: &str, signal: &str) -> String {
+        let marker = format!("/edge/{signal}/");
+        let at = js.find(&marker).unwrap();
+        let start = js[..at].rfind('"').unwrap() + 1;
+        let end = at + js[at..].find('"').unwrap();
+        js[start..end].to_owned()
+    }
+
+    #[tokio::test]
+    async fn test_server_should_report_ready_and_abort_once_per_page_load() {
+        let dir = setup_temp_dir_with_mock_data();
+        let (address, mut events) = start_emulator(dir.path(), vec![]).await.unwrap();
+        let client = reqwest::Client::new();
+
+        for _load in 0..2 {
+            let js = client
+                .get(format!("{address}/screenly.js?version=1"))
+                .send()
+                .await
+                .unwrap()
+                .text()
+                .await
+                .unwrap();
+            for signal in ["ready", "abort", "abort"] {
+                let resp = client.post(signal_url(&js, signal)).send().await.unwrap();
+                assert_eq!(resp.status(), 200);
+            }
+            assert!(matches!(
+                events.recv().await,
+                Some(Event::ReadyForRender { .. })
+            ));
+            assert!(matches!(events.recv().await, Some(Event::Aborted { .. })));
+            assert!(
+                events.try_recv().is_err(),
+                "second abort must not be reported"
+            );
+        }
+    }
+
+    #[test]
+    fn test_describe_event_explains_what_a_player_would_do() {
+        let abort = describe_event(&Event::Aborted { name: "x".into() });
+        assert!(abort.contains("signalAbort") && abort.contains("skip"));
+        let ready = describe_event(&Event::ReadyForRender { name: "x".into() });
+        assert!(ready.contains("signalReadyForRendering") && ready.contains("show"));
     }
 
     #[test]
