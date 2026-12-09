@@ -1,51 +1,26 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use regex::RegexSet;
 
+/// `.ignore` rules of an Edge App directory. The rules themselves live in
+/// libedgeapp so `edge-app deploy` and `edge-app run` agree on what belongs
+/// to an app; this keeps the path-based API the CLI uses.
 pub struct Ignorer {
     base_path: PathBuf,
-    ignores: RegexSet,
+    rules: libedgeapp::Ignorer,
 }
 
 impl Ignorer {
     pub fn new<P: AsRef<Path>>(path: P) -> Result<Self> {
         let base_path = path.as_ref().to_path_buf();
-        let ignore_path = base_path.join(".ignore");
-        let mut patterns = Vec::new();
-
-        if ignore_path.exists() {
-            let content = std::fs::read_to_string(&ignore_path)?;
-
-            for line in content.lines() {
-                let pattern = line.trim();
-                if pattern.is_empty() {
-                    continue;
-                }
-                if pattern.ends_with('/') {
-                    patterns.push(format!("^{}.*$", regex::escape(pattern)));
-                } else if pattern.contains('*') {
-                    // Convert wildcard '*' to regex '.*'
-                    let converted = pattern.replace('.', r"\.").replace('*', r".*");
-                    patterns.push(format!("^{converted}$"));
-                } else {
-                    patterns.push(format!("^{}$", regex::escape(pattern)));
-                }
-            }
-        }
-
-        let regex_set = RegexSet::new(&patterns)?;
-
-        Ok(Self {
-            base_path,
-            ignores: regex_set,
-        })
+        let rules = libedgeapp::Ignorer::from_dir(&base_path)?;
+        Ok(Self { base_path, rules })
     }
 
     pub fn is_ignored(&self, path: &Path) -> bool {
         let relative_path = path.strip_prefix(&self.base_path).unwrap_or(path);
-        self.ignores
-            .is_match(relative_path.to_string_lossy().as_ref())
+        self.rules
+            .is_ignored(relative_path.to_string_lossy().as_ref())
     }
 }
 
@@ -108,6 +83,23 @@ mod tests {
         assert!(ignorer.is_ignored(Path::new("error.log")));
         assert!(ignorer.is_ignored(Path::new("info.log")));
         assert!(!ignorer.is_ignored(Path::new("file.txt")));
+    }
+
+    #[test]
+    fn test_ignore_when_pattern_has_regex_metacharacters_should_match_literally() {
+        let dir = tempdir().unwrap();
+
+        File::create(dir.path().join(".ignore"))
+            .unwrap()
+            .write_all(b"file(1)*.txt\na+b*")
+            .unwrap();
+
+        let ignorer = Ignorer::new(dir.path()).unwrap();
+
+        assert!(ignorer.is_ignored(Path::new("file(1) copy.txt")));
+        assert!(!ignorer.is_ignored(Path::new("file1.txt")));
+        assert!(ignorer.is_ignored(Path::new("a+b.js")));
+        assert!(!ignorer.is_ignored(Path::new("aab.x")));
     }
 
     #[test]

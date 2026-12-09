@@ -51,7 +51,7 @@ thiserror = "2.0.12"
 tokio = { version = "1.32.0", features = ["rt-multi-thread", "macros"] }
 tokio-stream = "0.1.14"
 walkdir = "2.3.3"
-libedgeapp = { git = "https://github.com/Screenly/libedgeapp", rev = "733b9185ff4db1cabdddb804200aa357475ff066" }
+libedgeapp = { git = "https://github.com/Screenly/libedgeapp", rev = "e544f248d65c935fd4656435cd6c2713f008b1b7" }
 
 # MCP server dependencies
 rmcp = { version = "2.1", default-features = false, features = ["macros", "server", "schemars", "transport-io"] }
