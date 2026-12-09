@@ -1737,7 +1737,7 @@ checksum = "bcc35a38544a891a5f7c865aca548a982ccb3b8650a5b06d0fd33a10283c56fc"
 [[package]]
 name = "libedgeapp"
 version = "0.1.0"
-source = "git+https://github.com/Screenly/libedgeapp?rev=9b63a95184e15fd1248bdf38eacbf076f8928466#9b63a95184e15fd1248bdf38eacbf076f8928466"
+source = "git+https://github.com/Screenly/libedgeapp?rev=76ec92b8dfde16a54c00754936e919ba29997871#76ec92b8dfde16a54c00754936e919ba29997871"
 dependencies = [
  "axum",
  "base64 0.23.1",
