@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
+pub use libedgeapp::MOCK_DATA_FILENAME;
 use libedgeapp::{AppSource, EdgeServer, Metadata, MockData, ServeRequest, ServerConfig};
 
 use crate::api::edge_app::setting::SettingType;
@@ -11,8 +12,6 @@ use crate::commands::edge_app::manifest::EdgeAppManifest;
 use crate::commands::edge_app::EdgeAppCommand;
 use crate::commands::serde_utils::format_yaml;
 use crate::commands::CommandError;
-
-pub use libedgeapp::MOCK_DATA_FILENAME;
 
 /// The CLI has always pointed `cors_proxy_url` here; players use 3030.
 const CLI_CORS_PROXY_URL: &str = "http://127.0.0.1:8080";
@@ -35,12 +34,16 @@ pub async fn run_server(
         ..Default::default()
     };
 
+    // Everything that can fail goes before `start`: the server keeps running
+    // when its handle is dropped, so an early return after it would leak a
+    // listener.
+    let source = AppSource::directory(&dir)?;
     let (server, _events) = EdgeServer::start(config, Metadata::emulator_default()).await?;
     let served = server.serve(ServeRequest {
         name: dir.display().to_string(),
         entrypoint: "index.html".to_owned(),
         ready_signal: false,
-        source: AppSource::directory(&dir)?,
+        source,
         settings: BTreeMap::new(),
         secrets: secrets.into_iter().collect(),
     });

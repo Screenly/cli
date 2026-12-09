@@ -19,8 +19,14 @@ impl Ignorer {
 
     pub fn is_ignored(&self, path: &Path) -> bool {
         let relative_path = path.strip_prefix(&self.base_path).unwrap_or(path);
-        self.rules
-            .is_ignored(relative_path.to_string_lossy().as_ref())
+        // The rules are written with `/` and `edge-app run` matches request
+        // paths, which always use `/`; normalise so Windows agrees.
+        let relative_path = relative_path
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        self.rules.is_ignored(&relative_path)
     }
 }
 
@@ -100,6 +106,23 @@ mod tests {
         assert!(!ignorer.is_ignored(Path::new("file1.txt")));
         assert!(ignorer.is_ignored(Path::new("a+b.js")));
         assert!(!ignorer.is_ignored(Path::new("aab.x")));
+    }
+
+    #[test]
+    fn test_ignore_when_path_is_built_from_components_should_match_slash_rules() {
+        let dir = tempdir().unwrap();
+
+        File::create(dir.path().join(".ignore"))
+            .unwrap()
+            .write_all(b"assets/\nsrc/secret.txt")
+            .unwrap();
+
+        let ignorer = Ignorer::new(dir.path()).unwrap();
+
+        // `join` uses the platform separator (`\` on Windows).
+        assert!(ignorer.is_ignored(&dir.path().join("assets").join("logo.png")));
+        assert!(ignorer.is_ignored(&dir.path().join("src").join("secret.txt")));
+        assert!(!ignorer.is_ignored(&dir.path().join("src").join("main.js")));
     }
 
     #[test]
