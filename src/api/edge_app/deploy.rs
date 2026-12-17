@@ -166,11 +166,7 @@ impl Api {
             StatusCode::NOT_FOUND => Err(CommandError::AppNotFound(format!(
                 "Edge App with ID '{app_id}' not found."
             ))),
-            _ => {
-                let body = response.text().unwrap_or_default();
-                debug!("Response: {body}");
-                Err(CommandError::WrongResponseStatus(status.as_u16()))
-            }
+            _ => Err(CommandError::from_response(response)),
         }
     }
 }
