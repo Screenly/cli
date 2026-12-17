@@ -124,7 +124,7 @@ pub fn generate_file_tree(files: &[EdgeAppFile]) -> HashMap<String, String> {
         .map(|file| (file.path.clone(), file.signature.clone()))
         .collect();
 
-    debug!("File tree: {:?}", &tree);
+    debug!("File tree: {:?}", tree);
 
     tree
 }
