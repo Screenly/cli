@@ -119,8 +119,10 @@ pub enum CommandError {
     Parse(#[from] serde_json::Error),
     #[error("parse error: {0}")]
     YamlParse(#[from] serde_yaml::Error),
-    #[error("unknown error: {0}")]
+    #[error("unexpected response status: {0}")]
     WrongResponseStatus(u16),
+    #[error("{0}")]
+    ApiError(String),
     #[error("Required field is missing in the response")]
     MissingField,
     #[error("I/O error: {0}")]
@@ -151,7 +153,7 @@ pub enum CommandError {
     MisingManifest(String),
     #[error("Setting does not exist: {0}.")]
     SettingDoesNotExist(String),
-    #[error("Failed to open browser")]
+    #[error("Failed to open browser: {0}")]
     OpenBrowserError(String),
     #[error("Instance already exists")]
     InstanceAlreadyExists,
@@ -165,6 +167,34 @@ pub enum CommandError {
     MissingInstallationId,
     #[error("App not found: {0}")]
     AppNotFound(String),
+    #[error("Playlist not found: {0}")]
+    PlaylistNotFound(String),
+}
+
+impl CommandError {
+    /// Builds an error from a failed API response, using the message the API sent when there is one.
+    pub(crate) fn from_response(response: reqwest::blocking::Response) -> Self {
+        let status = response.status();
+        let body = response.text().unwrap_or_default();
+        debug!("Response: {body}");
+
+        Self::from_response_body(status, &body)
+    }
+
+    pub(crate) fn from_response_body(status: StatusCode, body: &str) -> Self {
+        // v4 endpoints send "message", v3 endpoints send "detail" or "error".
+        const MESSAGE_KEYS: [&str; 3] = ["message", "detail", "error"];
+
+        let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+        MESSAGE_KEYS
+            .iter()
+            .filter_map(|key| body[*key].as_str())
+            .map(|message| message.trim().trim_end_matches('.'))
+            .find(|message| !message.is_empty())
+            .map_or(Self::WrongResponseStatus(status.as_u16()), |message| {
+                Self::ApiError(message.to_string())
+            })
+    }
 }
 
 pub fn get(
@@ -186,8 +216,7 @@ pub fn get(
     debug!("GET {url} -> {status}");
 
     if status != StatusCode::OK {
-        debug!("Response: {:?}", &response.text()?);
-        return Err(CommandError::WrongResponseStatus(status.as_u16()));
+        return Err(CommandError::from_response(response));
     }
     Ok(serde_json::from_str(&response.text()?)?)
 }
@@ -213,8 +242,7 @@ pub fn post<T: Serialize + ?Sized>(
 
     // Ok, No_Content are acceptable because some of our RPC code returns that.
     if ![StatusCode::CREATED, StatusCode::OK, StatusCode::NO_CONTENT].contains(&status) {
-        debug!("Response: {:?}", &response.text()?);
-        return Err(CommandError::WrongResponseStatus(status.as_u16()));
+        return Err(CommandError::from_response(response));
     }
     if status == StatusCode::NO_CONTENT {
         return Ok(serde_json::Value::Null);
@@ -230,8 +258,7 @@ pub fn delete(authentication: &Authentication, endpoint: &str) -> anyhow::Result
     let status = response.status();
 
     if ![StatusCode::OK, StatusCode::NO_CONTENT].contains(&status) {
-        debug!("Response: {:?}", &response.text()?);
-        return Err(CommandError::WrongResponseStatus(status.as_u16()));
+        return Err(CommandError::from_response(response));
     }
     Ok(())
 }
@@ -254,8 +281,7 @@ pub fn patch<T: Serialize + ?Sized>(
 
     let status = response.status();
     if status != StatusCode::OK {
-        debug!("Response: {:?}", &response.text()?);
-        return Err(CommandError::WrongResponseStatus(status.as_u16()));
+        return Err(CommandError::from_response(response));
     }
 
     if status == StatusCode::NO_CONTENT {
@@ -661,7 +687,11 @@ impl Formatter for PlaylistItems {
 
 #[cfg(test)]
 mod tests {
+    use httpmock::MockServer;
+    use serde_json::json;
+
     use super::*;
+    use crate::authentication::Config;
 
     #[test]
     fn test_assets_csv_round_trip() {
@@ -755,5 +785,62 @@ mod tests {
 +----------------------------+------------+
 "#
         );
+    }
+
+    #[test]
+    fn test_from_response_body_should_use_message_sent_by_api() {
+        let scope_message = "API token lacks the playlists:write scope";
+        for (body, expected) in [
+            (
+                json!({"message": scope_message, "details": null, "hint": null}),
+                scope_message,
+            ),
+            (json!({"detail": scope_message}), scope_message),
+            (json!({"error": "Invalid pin."}), "Invalid pin"),
+        ] {
+            let error = CommandError::from_response_body(StatusCode::FORBIDDEN, &body.to_string());
+
+            assert_eq!(error.to_string(), expected);
+        }
+    }
+
+    #[test]
+    fn test_from_response_body_when_there_is_no_message_should_use_status() {
+        for body in [
+            "",
+            "<html>Bad gateway</html>",
+            "[]",
+            "{\"message\": \"\"}",
+            "{\"message\": null}",
+        ] {
+            let error = CommandError::from_response_body(StatusCode::BAD_GATEWAY, body);
+
+            assert_eq!(error.to_string(), "unexpected response status: 502");
+        }
+    }
+
+    #[test]
+    fn test_requests_when_token_lacks_scope_should_return_api_message() {
+        let mock_server = MockServer::start();
+        mock_server.mock(|when, then| {
+            when.path("/v4/playlists");
+            then.status(403)
+                .json_body(json!({"message": "API token lacks the playlists:write scope"}));
+        });
+        let authentication =
+            Authentication::new_with_config(Config::new(mock_server.base_url()), "token");
+        let payload = json!({});
+
+        for error in [
+            get(&authentication, "v4/playlists").unwrap_err(),
+            post(&authentication, "v4/playlists", &payload).unwrap_err(),
+            patch(&authentication, "v4/playlists", &payload).unwrap_err(),
+            delete(&authentication, "v4/playlists").unwrap_err(),
+        ] {
+            assert_eq!(
+                error.to_string(),
+                "API token lacks the playlists:write scope"
+            );
+        }
     }
 }
