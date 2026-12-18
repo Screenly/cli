@@ -153,7 +153,7 @@ pub enum CommandError {
     MisingManifest(String),
     #[error("Setting does not exist: {0}.")]
     SettingDoesNotExist(String),
-    #[error("Failed to open browser")]
+    #[error("Failed to open browser: {0}")]
     OpenBrowserError(String),
     #[error("Instance already exists")]
     InstanceAlreadyExists,
