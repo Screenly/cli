@@ -181,7 +181,7 @@ impl CommandError {
         Self::from_response_body(status, &body)
     }
 
-    fn from_response_body(status: StatusCode, body: &str) -> Self {
+    pub(crate) fn from_response_body(status: StatusCode, body: &str) -> Self {
         // v4 endpoints send "message", v3 endpoints send "detail" or "error".
         const MESSAGE_KEYS: [&str; 3] = ["message", "detail", "error"];
 

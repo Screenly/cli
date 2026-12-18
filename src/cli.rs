@@ -593,7 +593,7 @@ pub fn handle_cli(cli: &Cli) {
                         std::process::exit(1);
                     }
                     _ => {
-                        error!("Error occurred: {e:?}");
+                        error!("Error occurred: {}", error_chain(&e));
                         std::process::exit(1);
                     }
                 },
