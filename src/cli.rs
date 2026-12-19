@@ -147,18 +147,19 @@ pub enum PlaylistCommands {
     ///
     ///   $DATE    - Current date as Unix timestamp in milliseconds
     ///   $TIME    - Time of day in ms since midnight (0-86400000)
-    ///   $WEEKDAY - Day of week (0=Sun, 1=Mon, ..., 6=Sat)
+    ///   $WEEKDAY - Day of week (0=Mon, 1=Tue, ..., 6=Sun)
     ///
-    /// Operators: =, <=, >=, <, >, AND, OR, NOT
-    /// Special: BETWEEN {min, max}, IN {val1, val2, ...}
+    /// Operators: $DATE takes <=, = or >=; $TIME takes <=, >= or
+    /// BETWEEN {min, max}; $WEEKDAY takes IN {d1, d2, ...}. Combine them with
+    /// AND, OR, NOT and parentheses. TRUE and FALSE are also valid.
     ///
     /// Time reference (ms): 32400000=9AM, 43200000=12PM, 61200000=5PM
     ///
     /// Examples:
     ///   TRUE                                    - Always show
-    ///   $WEEKDAY IN {1, 2, 3, 4, 5}             - Weekdays only
+    ///   $WEEKDAY IN {0, 1, 2, 3, 4}             - Weekdays only
     ///   $TIME BETWEEN {32400000, 61200000}     - 9 AM to 5 PM
-    ///   NOT $WEEKDAY IN {0, 6}                  - Exclude weekends
+    ///   NOT $WEEKDAY IN {5, 6}                  - Exclude weekends
     Create {
         /// Title of the new playlist.
         title: String,
@@ -169,15 +170,18 @@ pub enum PlaylistCommands {
             Variables:\n  \
             $DATE    - Unix timestamp in milliseconds\n  \
             $TIME    - Milliseconds since midnight (0-86400000)\n  \
-            $WEEKDAY - Day of week (0=Sun, 1=Mon, ..., 6=Sat)\n\n\
-            Operators: =, <=, >=, <, >, AND, OR, NOT\n\
-            Special: BETWEEN {min, max}, IN {val1, val2, ...}\n\n\
+            $WEEKDAY - Day of week (0=Mon, 1=Tue, ..., 6=Sun)\n\n\
+            Comparisons:\n  \
+            $DATE <= n, $DATE = n, $DATE >= n\n  \
+            $TIME <= n, $TIME >= n, $TIME BETWEEN {min, max}\n  \
+            $WEEKDAY IN {d1, d2, ...}\n\n\
+            Combine them with AND, OR, NOT and parentheses. TRUE and FALSE are also valid.\n\n\
             Time reference: 32400000=9AM, 43200000=12PM, 61200000=5PM, 72000000=8PM\n\n\
             Examples:\n  \
             TRUE                                - Always show\n  \
-            $WEEKDAY IN {1, 2, 3, 4, 5}         - Weekdays only\n  \
+            $WEEKDAY IN {0, 1, 2, 3, 4}         - Weekdays only\n  \
             $TIME BETWEEN {32400000, 61200000}  - 9 AM to 5 PM\n  \
-            NOT $WEEKDAY IN {0, 6}              - Exclude weekends\n\n\
+            NOT $WEEKDAY IN {5, 6}              - Exclude weekends\n\n\
             Default: TRUE"
         )]
         predicate: Option<String>,
