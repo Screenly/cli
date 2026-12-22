@@ -151,6 +151,31 @@ jobs:
           npx --yes @anthropic-ai/mcpb@2.1.2 pack \
             mcpb-build "screenly-${{ matrix.mcpb_alias }}.mcpb"
 
+      - name: Attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-path: "${{ github.workspace }}/screenly*"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4
+
+      # Keyless signing via GitHub OIDC. Each artifact gets a Sigstore bundle
+      # (signature + certificate + Rekor entry) published next to it as
+      # <artifact>.bundle, picked up by the "screenly*" glob below.
+      - name: Sign release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for artifact in screenly-cli-*.tar.gz screenly-cli-*.zip screenly-*.mcpb; do
+            cosign sign-blob --yes --bundle "${artifact}.bundle" "${artifact}"
+            cosign verify-blob \
+              --bundle "${artifact}.bundle" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${artifact}"
+          done
+
       - name: Publish
         # TODO: if any of the build step fails, the release should be deleted.
         shell: bash
@@ -185,11 +210,6 @@ jobs:
           if (( ${#files[@]} > 0 )); then
             gh release upload "$TAG" "${files[@]}" --clobber
           fi
-
-      - name: Attest
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
-        with:
-          subject-path: "${{ github.workspace }}/screenly*"
 
   build-docker-image:
     environment: master

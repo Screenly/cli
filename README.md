@@ -13,6 +13,17 @@ The Screenly CLI simplifies interactions with Screenly through your terminal, de
 
 Download the latest release [here](https://github.com/Screenly/cli/releases/latest).
 
+Every release asset is signed keylessly with [cosign](https://github.com/sigstore/cosign) and has a
+matching `.bundle` file attached to the release. To verify a download:
+
+```bash
+$ cosign verify-blob \
+    --bundle screenly-cli-x86_64-unknown-linux-gnu.tar.gz.bundle \
+    --certificate-identity-regexp '^https://github.com/Screenly/cli/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    screenly-cli-x86_64-unknown-linux-gnu.tar.gz
+```
+
 ### Homebrew (macOS only)
 
 ```bash
