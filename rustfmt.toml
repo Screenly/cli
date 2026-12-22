@@ -1,6 +1,0 @@
-group_imports = "StdExternalCrate"
-imports_granularity = "Module"
-unstable_features = true
-format_generated_files = false
-
-ignore = ["furiousfilter/**"]
