@@ -26,7 +26,9 @@ jobs:
       - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
         with:
           path: .sbomify-cache
-          key: sbomify-${{ runner.os }}
+          key: sbomify-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sbomify-${{ runner.os }}-
       - id: ver
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
