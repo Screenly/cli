@@ -162,30 +162,85 @@ jobs:
     name: docker
     needs: build-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Push to ghcr.io with the workflow's GITHUB_TOKEN.
+      packages: write
+      # Keyless cosign signing via GitHub OIDC (Sigstore Fulcio + Rekor).
+      id-token: write
+    env:
+      # GHCR is the primary registry; Docker Hub is kept as a mirror.
+      GHCR_IMAGE: ghcr.io/screenly/cli
+      DOCKERHUB_IMAGE: screenly/cli
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Build container
-        run: |
-          docker build . \
-          --build-arg "RELEASE=$GITHUB_REF_NAME" \
-          -t "screenly/cli:$GITHUB_REF_NAME"
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v4
 
-      - name: Tag container
-        run: |
-          docker tag \
-          "screenly/cli:$GITHUB_REF_NAME" \
-          "screenly/cli:latest"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
-      - name: Login to DockerHub
-        if: success() && github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v4
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Push Docker containers
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: |
+            ${{ env.GHCR_IMAGE }}
+            ${{ env.DOCKERHUB_IMAGE }}
+          tags: |
+            type=raw,value=${{ github.ref_name }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=Screenly CLI
+            org.opencontainers.image.description=Command line interface for Screenly
+            org.opencontainers.image.licenses=MIT
+
+      # One build, pushed to both registries, so every tag shares the same digest.
+      - name: Build and push container
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            RELEASE=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Sign by digest (never by mutable tag) in both registries. Signing is
+      # keyless: the certificate identity is this workflow at the release tag.
+      - name: Sign container image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          docker push "screenly/cli:$GITHUB_REF_NAME"
-          docker push "screenly/cli:latest"
+          set -euo pipefail
+          cosign sign --yes "${GHCR_IMAGE}@${DIGEST}"
+          cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
+
+      - name: Verify container image signature
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for image in "${GHCR_IMAGE}" "${DOCKERHUB_IMAGE}"; do
+            cosign verify \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${image}@${DIGEST}" > /dev/null
+          done

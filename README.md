@@ -29,13 +29,29 @@ $ nix-shell -p screenly-cli
 
 ### Docker
 
-For other operating systems or Docker usage:
+For other operating systems or Docker usage, pull the image from the GitHub Container Registry:
 
 ```bash
 $ docker run --rm \
     -e API_TOKEN=YOUR_API_TOKEN \
-    screenly/cli:latest help
+    ghcr.io/screenly/cli:latest help
 ```
+
+The same image is mirrored to Docker Hub as [`screenly/cli`](https://hub.docker.com/r/screenly/cli).
+
+#### Verifying the image signature
+
+Release images are signed keylessly with [cosign](https://github.com/sigstore/cosign) from the
+release workflow (GitHub OIDC). To verify an image before running it:
+
+```bash
+$ cosign verify \
+    --certificate-identity-regexp '^https://github.com/Screenly/cli/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    ghcr.io/screenly/cli:latest
+```
+
+The same command works for the Docker Hub mirror (`screenly/cli:latest`).
 
 ## Building from Source
 
