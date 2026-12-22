@@ -169,13 +169,34 @@ jobs:
               "${artifact}"
           done
 
+      # Uses the runner's preinstalled gh CLI instead of a third-party action.
+      # Matches the previous behaviour: a published (non-draft, non-prerelease)
+      # release titled after the tag with an empty body; notes are added by hand.
+      # Every matrix job runs this, so creation must tolerate a concurrent create.
+      # TODO: if any of the build step fails, the release should be deleted.
       - name: Publish
-        uses: softprops/action-gh-release@v1
-        # TODO: if any of the build step fails, the release should be deleted.
-        with:
-          files: "screenly*"
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" \
+              --verify-tag --title "$TAG" --notes "" \
+              || gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null
+          fi
+          assets=()
+          for f in screenly*; do
+            [[ -f "$f" ]] && assets+=("$f")
+          done
+          if (( ${#assets[@]} == 0 )); then
+            echo "No release assets found" >&2
+            exit 1
+          fi
+          printf 'Uploading %s\n' "${assets[@]}"
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
 
   build-docker-image:
     environment: master
