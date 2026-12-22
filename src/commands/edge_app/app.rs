@@ -430,7 +430,7 @@ impl EdgeAppCommand {
     }
 
     fn upload_single_asset(&self, app_id: &str, path: &Path) -> Result<String, CommandError> {
-        let url = format!("{}/v4/assets", &self.api.authentication.config.url);
+        let url = format!("{}/v4/assets", self.api.authentication.config.url);
 
         let mut headers = HeaderMap::new();
         headers.insert("Prefer", "return=representation".parse()?);
