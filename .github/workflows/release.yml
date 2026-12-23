@@ -317,7 +317,9 @@ jobs:
           name: digests-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
-          retention-days: 1
+          # publish-docker-image waits for the master environment approval,
+          # which can take up to 30 days before GitHub fails the job.
+          retention-days: 30
 
   publish-docker-image:
     # Only this job uses the master environment (Docker Hub credentials), so a
