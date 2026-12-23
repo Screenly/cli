@@ -60,6 +60,6 @@ tempfile = "3.8"
 
 [dev-dependencies]
 envtestkit = "1.1.2"
-httpmock = "0.8"
+httpmock = "0.9"
 swc_common = { version = "18", default-features = false, features = [] }
 swc_ecma_parser = { version = "32", default-features = false, features = ["typescript"] }
