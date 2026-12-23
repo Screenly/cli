@@ -413,6 +413,16 @@ jobs:
           docker buildx imagetools create "${ghcr_tags[@]}" "${annotation_args[@]}" "${sources[@]}"
           ghcr_digest=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
 
+          # Copy each per-arch image (manifests, layers, attestations) to
+          # Docker Hub by digest first, without tagging it, so the mirror does
+          # not depend on the index copy pulling in its children.
+          for digest in *; do
+            docker buildx imagetools create \
+              -t "docker.io/${DOCKERHUB_IMAGE}@sha256:${digest}" \
+              "${GHCR_IMAGE}@sha256:${digest}"
+            docker buildx imagetools inspect "docker.io/${DOCKERHUB_IMAGE}@sha256:${digest}" > /dev/null
+          done
+
           mapfile -t dockerhub_tags < <(tag_args "$DOCKERHUB_IMAGE")
           docker buildx imagetools create "${dockerhub_tags[@]}" "${GHCR_IMAGE}@${ghcr_digest}"
           dockerhub_digest=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
