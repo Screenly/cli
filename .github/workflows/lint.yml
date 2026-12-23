@@ -16,8 +16,6 @@ on:
 
 permissions:
   contents: read
-  pull-requests: write
-  checks: write
 
 jobs:
   lint:
@@ -34,7 +32,4 @@ jobs:
         run: sudo apt  -q -yy install libdbus-1-dev pkg-config libdbus-1-3 libsystemd0 libsystemd-dev
 
       - name: rust-clippy-check
-        uses: actions-rs/clippy-check@b5b5f21f4797c02da247df37026fcd0a5024aa4d  # v1.0.7
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          args: --manifest-path Cargo.toml
+        run: cargo clippy --manifest-path Cargo.toml
