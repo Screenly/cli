@@ -245,8 +245,13 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      # Package the binary published on this release, not a rebuild.
-      - name: Download release binary
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Package the binary published on this release, not a rebuild. Release
+      # assets can be replaced after upload, so check the asset against the
+      # Sigstore bundle build-release signed it with before using it.
+      - name: Download and verify release binary
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -255,8 +260,16 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          mkdir -p "dist/${ARCH}"
-          gh release download "$TAG" -p "screenly-cli-${TARGET}.tar.gz" -O - | tar xz -C "dist/${ARCH}"
+          asset="screenly-cli-${TARGET}.tar.gz"
+          download="${RUNNER_TEMP}/release-asset"
+          mkdir -p "$download" "dist/${ARCH}"
+          gh release download "$TAG" -D "$download" -p "$asset" -p "${asset}.bundle"
+          cosign verify-blob \
+            --bundle "${download}/${asset}.bundle" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${download}/${asset}"
+          tar xzf "${download}/${asset}" -C "dist/${ARCH}"
           file "dist/${ARCH}/screenly"
 
       - name: Set up Docker Buildx
