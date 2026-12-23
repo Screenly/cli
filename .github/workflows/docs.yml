@@ -43,10 +43,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
-        with:
-          toolchain: stable
-          target: x86_64-unknown-linux-gnu
+        shell: bash
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update \
+            --target x86_64-unknown-linux-gnu
+          rustup default stable
+          # Keep the CARGO_* env the previous toolchain action exported.
+          echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+          echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"
 
       - name: Generate documentation
         run: cargo run -- print-help-markdown > /tmp/CommandLineHelp.md

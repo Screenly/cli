@@ -16,10 +16,16 @@ jobs:
         with:
           submodules: recursive
           ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31  # v1
-        with:
-          toolchain: nightly
-          components: rustfmt
+      - name: Install Rust nightly with rustfmt
+        shell: bash
+        run: |
+          # --allow-downgrade picks the newest nightly that ships rustfmt.
+          rustup toolchain install nightly --profile minimal --no-self-update \
+            --component rustfmt --allow-downgrade
+          rustup default nightly
+          # Keep the CARGO_* env the previous toolchain action exported.
+          echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+          echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"
 
       - name: Run rustfmt check
         id: fmt
