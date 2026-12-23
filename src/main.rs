@@ -33,10 +33,8 @@ fn main() {
 
     let _guard = sentry::init((
         _sentry_dsn,
-        sentry::ClientOptions {
-            release: sentry::release_name!(),
-            ..Default::default()
-        },
+        // ClientOptions is #[non_exhaustive] since sentry 0.49.
+        sentry::ClientOptions::new().maybe_release(sentry::release_name!()),
     ));
 
     let cli = cli::Cli::parse();
