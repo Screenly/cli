@@ -12,13 +12,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           submodules: recursive
           ssh-key: ${{ secrets.SSH_PRIVATE_KEY }}
-      - uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: rustfmt
+      - name: Install Rust nightly with rustfmt
+        shell: bash
+        run: |
+          # --allow-downgrade picks the newest nightly that ships rustfmt.
+          rustup toolchain install nightly --profile minimal --no-self-update \
+            --component rustfmt --allow-downgrade
+          rustup default nightly
+          # Keep the CARGO_* env the previous toolchain action exported.
+          echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+          echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"
 
       - name: Run rustfmt check
         id: fmt
