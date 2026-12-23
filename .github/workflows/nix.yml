@@ -33,7 +33,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout flake
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install nix
         uses: DeterminateSystems/nix-installer-action@v23
