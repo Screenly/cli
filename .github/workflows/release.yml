@@ -152,12 +152,39 @@ jobs:
             mcpb-build "screenly-${{ matrix.mcpb_alias }}.mcpb"
 
       - name: Publish
-        uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844  # v1
         # TODO: if any of the build step fails, the release should be deleted.
-        with:
-          files: "screenly*"
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=()
+          for f in screenly*; do
+            if [[ -f "$f" ]]; then files+=("$f"); fi
+          done
+          if (( ${#files[@]} == 0 )); then
+            echo "::warning::Pattern 'screenly*' does not match any files."
+          fi
+
+          # Every matrix job publishes to the same release. Whichever job gets
+          # here first creates it (titled after the tag, empty notes, not a
+          # draft or prerelease, marked latest); the rest find it, retrying
+          # if they lose the race to create it.
+          for attempt in 1 2 3; do
+            if gh release view "$TAG" > /dev/null 2>&1; then break; fi
+            if gh release create "$TAG" --verify-tag --title "$TAG" --notes "" --latest; then break; fi
+            echo "Creating release $TAG failed, retrying (attempt $attempt of 3)..."
+            sleep 5
+          done
+          gh release view "$TAG" > /dev/null
+
+          # --clobber replaces an asset of the same name, e.g. on a re-run.
+          if (( ${#files[@]} > 0 )); then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          fi
 
       - name: Attest
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
