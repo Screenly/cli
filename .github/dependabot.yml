@@ -24,7 +24,7 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
-  # Both Dockerfile stages use the same Alpine image.
+  # The Dockerfile's Alpine base image.
   - package-ecosystem: docker
     directory: "/"
     schedule:
