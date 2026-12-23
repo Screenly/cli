@@ -202,6 +202,9 @@ The MCP server uses the same authentication as the CLI:
 
 Integrate Screenly CLI into your GitHub workflows:
 
+> [!NOTE]
+> The action uploads its log with `actions/upload-artifact` v7, which needs GitHub Actions runner 2.327.1 or newer. GitHub-hosted runners already meet this; self-hosted runners may need an update.
+
 ### Inputs
 
 #### `screenly_api_token`
