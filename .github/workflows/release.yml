@@ -71,13 +71,20 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ matrix.rust }}
-          target: ${{ matrix.target }}
+        shell: bash
+        env:
+          TOOLCHAIN: ${{ matrix.rust }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install "$TOOLCHAIN" --profile minimal --no-self-update \
+            --target "$TARGET"
+          rustup default "$TOOLCHAIN"
+          # Keep the CARGO_* env the previous toolchain action exported.
+          echo CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
+          echo CARGO_TERM_COLOR=always >> "$GITHUB_ENV"
 
       - name: Use Cross
         shell: bash
@@ -144,48 +151,150 @@ jobs:
           npx --yes @anthropic-ai/mcpb@2.1.2 pack \
             mcpb-build "screenly-${{ matrix.mcpb_alias }}.mcpb"
 
-      - name: Publish
-        uses: softprops/action-gh-release@v1
-        # TODO: if any of the build step fails, the release should be deleted.
-        with:
-          files: "screenly*"
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Attest
-        uses: actions/attest-build-provenance@v1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: "${{ github.workspace }}/screenly*"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Keyless signing via GitHub OIDC. Each artifact gets a Sigstore bundle
+      # (signature + certificate + Rekor entry) published next to it as
+      # <artifact>.bundle, picked up by the "screenly*" glob below.
+      - name: Sign release artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          for artifact in screenly-cli-*.tar.gz screenly-cli-*.zip screenly-*.mcpb; do
+            cosign sign-blob --yes --bundle "${artifact}.bundle" "${artifact}"
+            cosign verify-blob \
+              --bundle "${artifact}.bundle" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${artifact}"
+          done
+
+      - name: Publish
+        # TODO: if any of the build step fails, the release should be deleted.
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=()
+          for f in screenly*; do
+            if [[ -f "$f" ]]; then files+=("$f"); fi
+          done
+          if (( ${#files[@]} == 0 )); then
+            echo "::warning::Pattern 'screenly*' does not match any files."
+          fi
+
+          # Every matrix job publishes to the same release. Whichever job gets
+          # here first creates it (titled after the tag, empty notes, not a
+          # draft or prerelease, marked latest); the rest find it, retrying
+          # if they lose the race to create it.
+          for attempt in 1 2 3; do
+            if gh release view "$TAG" > /dev/null 2>&1; then break; fi
+            if gh release create "$TAG" --verify-tag --title "$TAG" --notes "" --latest; then break; fi
+            echo "Creating release $TAG failed, retrying (attempt $attempt of 3)..."
+            sleep 5
+          done
+          gh release view "$TAG" > /dev/null
+
+          # --clobber replaces an asset of the same name, e.g. on a re-run.
+          if (( ${#files[@]} > 0 )); then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          fi
 
   build-docker-image:
     environment: master
     name: docker
     needs: build-release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Push to ghcr.io with the workflow's GITHUB_TOKEN.
+      packages: write
+      # Keyless cosign signing via GitHub OIDC (Sigstore Fulcio + Rekor).
+      id-token: write
+    env:
+      # GHCR is the primary registry; Docker Hub is kept as a mirror.
+      GHCR_IMAGE: ghcr.io/screenly/cli
+      DOCKERHUB_IMAGE: screenly/cli
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
-      - name: Build container
-        run: |
-          docker build . \
-          --build-arg "RELEASE=$GITHUB_REF_NAME" \
-          -t "screenly/cli:$GITHUB_REF_NAME"
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
-      - name: Tag container
-        run: |
-          docker tag \
-          "screenly/cli:$GITHUB_REF_NAME" \
-          "screenly/cli:latest"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Login to DockerHub
-        if: success() && github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
         with:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Push Docker containers
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: |
+            ${{ env.GHCR_IMAGE }}
+            ${{ env.DOCKERHUB_IMAGE }}
+          tags: |
+            type=raw,value=${{ github.ref_name }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=Screenly CLI
+            org.opencontainers.image.description=Command line interface for Screenly
+            org.opencontainers.image.licenses=MIT
+
+      # One build, pushed to both registries, so every tag shares the same digest.
+      - name: Build and push container
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            RELEASE=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+      # Sign by digest (never by mutable tag) in both registries. Signing is
+      # keyless: the certificate identity is this workflow at the release tag.
+      - name: Sign container image
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          docker push "screenly/cli:$GITHUB_REF_NAME"
-          docker push "screenly/cli:latest"
+          set -euo pipefail
+          cosign sign --yes "${GHCR_IMAGE}@${DIGEST}"
+          cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
+
+      - name: Verify container image signature
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for image in "${GHCR_IMAGE}" "${DOCKERHUB_IMAGE}"; do
+            cosign verify \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "${image}@${DIGEST}" > /dev/null
+          done

@@ -13,6 +13,17 @@ The Screenly CLI simplifies interactions with Screenly through your terminal, de
 
 Download the latest release [here](https://github.com/Screenly/cli/releases/latest).
 
+Every release asset is signed keylessly with [cosign](https://github.com/sigstore/cosign) and has a
+matching `.bundle` file attached to the release. To verify a download:
+
+```bash
+$ cosign verify-blob \
+    --bundle screenly-cli-x86_64-unknown-linux-gnu.tar.gz.bundle \
+    --certificate-identity-regexp '^https://github.com/Screenly/cli/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    screenly-cli-x86_64-unknown-linux-gnu.tar.gz
+```
+
 ### Homebrew (macOS only)
 
 ```bash
@@ -29,13 +40,36 @@ $ nix-shell -p screenly-cli
 
 ### Docker
 
-For other operating systems or Docker usage:
+For other operating systems or Docker usage, pull the image from the GitHub Container Registry:
 
 ```bash
 $ docker run --rm \
     -e API_TOKEN=YOUR_API_TOKEN \
-    screenly/cli:latest help
+    ghcr.io/screenly/cli:latest help
 ```
+
+The same image is mirrored to Docker Hub as [`screenly/cli`](https://hub.docker.com/r/screenly/cli).
+
+#### Verifying the image signature
+
+Release images are signed keylessly with [cosign](https://github.com/sigstore/cosign) from the
+release workflow (GitHub OIDC). Signatures are made over the image digest, and tags such as
+`latest` can move, so resolve the tag to a digest once, then verify and run that same digest:
+
+```bash
+$ IMAGE=ghcr.io/screenly/cli
+$ DIGEST=$(docker buildx imagetools inspect "$IMAGE:latest" --format '{{json .Manifest}}' | jq -r .digest)
+$ cosign verify \
+    --certificate-identity-regexp '^https://github.com/Screenly/cli/\.github/workflows/release\.yml@refs/tags/v' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    "$IMAGE@$DIGEST"
+$ docker run --rm -e API_TOKEN=YOUR_API_TOKEN "$IMAGE@$DIGEST" help
+```
+
+The regular expression accepts any signed release. To require a specific one, replace
+`--certificate-identity-regexp` with
+`--certificate-identity https://github.com/Screenly/cli/.github/workflows/release.yml@refs/tags/vX.Y.Z`.
+The same steps work for the Docker Hub mirror (`IMAGE=screenly/cli`).
 
 ## Building from Source
 

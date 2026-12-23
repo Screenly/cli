@@ -144,7 +144,7 @@ impl Api {
     ) -> Result<(StatusCode, Value), CommandError> {
         let url = format!(
             "{}/v3/edge-apps/{app_id}/{endpoint}",
-            &self.authentication.config.url
+            self.authentication.config.url
         );
         debug!("POST {url}");
 
