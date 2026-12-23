@@ -1,0 +1,57 @@
+name: sboms
+on:
+  push:
+    tags: ['v*', '[0-9]*']
+  workflow_dispatch:
+jobs:
+  sbom:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write   # required to mint the GitHub OIDC JWT
+      contents: read
+      attestations: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: cli
+            component_name: CLI
+            component_id: UUzAdk8ixV
+            lockfile: Cargo.lock
+            sbom_format: cyclonedx
+            output_file: cli.cdx.json
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae  # v5.0.5
+        with:
+          path: .sbomify-cache
+          key: sbomify-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            sbomify-${{ runner.os }}-
+      - id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "v=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "v=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+      # Pin the image directly because the wrapper runs a floating tag.
+      - uses: docker://ghcr.io/sbomify/sbomify-action@sha256:376e319b46134efc0b158bb5eae76a8a6b988864fd6b0a02d506ca798a238d48 # 26.11.0
+        env:
+          COMPONENT_ID: ${{ matrix.component_id }}
+          COMPONENT_NAME: ${{ matrix.component_name }}
+          COMPONENT_VERSION: ${{ steps.ver.outputs.v }}
+          LOCK_FILE: ${{ matrix.lockfile }}
+          UPLOAD: 'true'
+          AUGMENT: 'true'
+          ENRICH: 'true'
+          SBOM_FORMAT: ${{ matrix.sbom_format }}
+          OUTPUT_FILE: ${{ matrix.output_file }}
+          API_BASE_URL: https://app.sbomify.com
+          SBOMIFY_CACHE_DIR: /github/workspace/.sbomify-cache
+          SYFT_CACHE_DIR: /github/workspace/.sbomify-cache/syft
+          PRODUCT_RELEASE: '["44WZdk8ixV:${{ steps.ver.outputs.v }}"]'
+      - uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32  # v4.1.0
+        with:
+          subject-path: '${{ github.workspace }}/${{ matrix.output_file }}'
