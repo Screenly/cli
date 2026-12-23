@@ -1,3 +1,4 @@
 # The image only needs the prepared binaries (see Dockerfile).
 *
 !dist/
+!dist/**
