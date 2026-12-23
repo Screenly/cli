@@ -377,9 +377,15 @@ settings:
 
     #[test]
     fn test_describe_event_explains_what_a_player_would_do() {
-        let abort = describe_event(&Event::Aborted { name: "x".into() });
+        let abort = describe_event(&Event::Aborted {
+            name: "x".into(),
+            abort_id: "a".into(),
+        });
         assert!(abort.contains("signalAbort") && abort.contains("skip"));
-        let ready = describe_event(&Event::ReadyForRender { name: "x".into() });
+        let ready = describe_event(&Event::ReadyForRender {
+            name: "x".into(),
+            ready_id: "r".into(),
+        });
         assert!(ready.contains("signalReadyForRendering") && ready.contains("show"));
     }
 
