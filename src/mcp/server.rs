@@ -66,16 +66,17 @@ pub struct AssetGroupUpdateParam {
 /// They use three context variables:
 /// - `$DATE`: Current date as Unix timestamp in milliseconds
 /// - `$TIME`: Time of day in milliseconds since midnight (0-86400000)
-/// - `$WEEKDAY`: Day of week (0=Sunday, 1=Monday, ..., 6=Saturday)
+/// - `$WEEKDAY`: Day of week (0=Monday, 1=Tuesday, ..., 6=Sunday)
 ///
-/// Operators: `=`, `<=`, `>=`, `<`, `>`, `AND`, `OR`, `NOT`
-/// Special: `BETWEEN {min, max}`, `IN {val1, val2, ...}`
+/// Comparisons: `$DATE` takes `<=`, `=` or `>=`; `$TIME` takes `<=`, `>=` or
+/// `BETWEEN {min, max}`; `$WEEKDAY` takes `IN {val1, val2, ...}`.
+/// Combine them with `AND`, `OR`, `NOT` and parentheses. `TRUE` and `FALSE` are also valid.
 ///
 /// Examples:
 /// - `TRUE` - Always show
-/// - `$WEEKDAY IN {1, 2, 3, 4, 5}` - Weekdays only
+/// - `$WEEKDAY IN {0, 1, 2, 3, 4}` - Weekdays only
 /// - `$TIME BETWEEN {32400000, 61200000}` - 9 AM to 5 PM
-/// - `$TIME >= 32400000 AND $TIME <= 61200000 AND NOT $WEEKDAY IN {0, 6}` - Business hours
+/// - `$TIME >= 32400000 AND $TIME <= 61200000 AND NOT $WEEKDAY IN {5, 6}` - Business hours
 const _PREDICATE_DSL_DOCS: () = ();
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -83,7 +84,7 @@ pub struct PlaylistCreateParam {
     #[schemars(description = "Title of the playlist")]
     pub title: String,
     #[schemars(
-        description = "Predicate expression for when to show the playlist. Uses DSL with $DATE (ms timestamp), $TIME (ms since midnight, 0-86400000), $WEEKDAY (0=Sun to 6=Sat). Examples: 'TRUE' (always), '$WEEKDAY IN {1,2,3,4,5}' (weekdays), '$TIME BETWEEN {32400000, 61200000}' (9AM-5PM). Operators: =, <=, >=, <, >, AND, OR, NOT, BETWEEN {min,max}, IN {values}. Default: TRUE"
+        description = "Predicate expression for when to show the playlist. Uses DSL with $DATE (ms timestamp; <=, =, >=), $TIME (ms since midnight, 0-86400000; <=, >=, BETWEEN {min,max}), $WEEKDAY (0=Mon to 6=Sun; IN {values}). Combine with AND, OR, NOT and parentheses. Examples: 'TRUE' (always), '$WEEKDAY IN {0,1,2,3,4}' (weekdays), 'NOT $WEEKDAY IN {5,6}' (no weekends), '$TIME BETWEEN {32400000, 61200000}' (9AM-5PM). Default: TRUE"
     )]
     pub predicate: Option<String>,
     #[schemars(description = "Whether this is a priority playlist")]
@@ -99,7 +100,7 @@ pub struct PlaylistUpdateParam {
     #[schemars(description = "New title")]
     pub title: Option<String>,
     #[schemars(
-        description = "New predicate expression. Uses DSL with $DATE (ms timestamp), $TIME (ms since midnight, 0-86400000), $WEEKDAY (0=Sun to 6=Sat). Examples: 'TRUE' (always), '$WEEKDAY IN {1,2,3,4,5}' (weekdays), '$TIME BETWEEN {32400000, 61200000}' (9AM-5PM). Operators: =, <=, >=, <, >, AND, OR, NOT, BETWEEN {min,max}, IN {values}"
+        description = "New predicate expression. Uses DSL with $DATE (ms timestamp; <=, =, >=), $TIME (ms since midnight, 0-86400000; <=, >=, BETWEEN {min,max}), $WEEKDAY (0=Mon to 6=Sun; IN {values}). Combine with AND, OR, NOT and parentheses. Examples: 'TRUE' (always), '$WEEKDAY IN {0,1,2,3,4}' (weekdays), 'NOT $WEEKDAY IN {5,6}' (no weekends), '$TIME BETWEEN {32400000, 61200000}' (9AM-5PM)"
     )]
     pub predicate: Option<String>,
     #[schemars(description = "Set as priority playlist")]
@@ -918,11 +919,12 @@ impl rmcp::ServerHandler for ScreenlyMcpServer {
             "Screenly MCP Server - Manage digital signage screens, assets, and playlists. \
             Use API_TOKEN environment variable or ~/.screenly file for authentication.\n\n\
             PLAYLIST PREDICATES: Playlists use a predicate DSL for scheduling. Variables: \
-            $DATE (Unix ms), $TIME (ms since midnight, 0-86400000), $WEEKDAY (0=Sun..6=Sat). \
-            Operators: =, <=, >=, <, >, AND, OR, NOT, BETWEEN {min,max}, IN {values}. \
-            Examples: 'TRUE' (always show), '$WEEKDAY IN {1,2,3,4,5}' (weekdays only), \
+            $DATE (Unix ms), $TIME (ms since midnight, 0-86400000), $WEEKDAY (0=Mon..6=Sun). \
+            Comparisons: $DATE takes <=, = or >=; $TIME takes <=, >= or BETWEEN {min,max}; \
+            $WEEKDAY takes IN {values}. Combine with AND, OR, NOT and parentheses. \
+            Examples: 'TRUE' (always show), '$WEEKDAY IN {0,1,2,3,4}' (weekdays only), \
             '$TIME BETWEEN {32400000, 61200000}' (9AM-5PM), \
-            '$TIME >= 32400000 AND $TIME <= 61200000 AND NOT $WEEKDAY IN {0, 6}' (business hours). \
+            '$TIME >= 32400000 AND $TIME <= 61200000 AND NOT $WEEKDAY IN {5, 6}' (business hours). \
             Time reference: 32400000=9AM, 43200000=12PM, 61200000=5PM, 72000000=8PM.\n\n\
             SCREENLY APPS FROM HTML: If the user asks to upload HTML or a Claude Artifact as a \
             Screenly app, app, or Edge App, call edge_app_publish_from_html with the full HTML \

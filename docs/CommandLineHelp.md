@@ -321,13 +321,13 @@ Creates a new playlist.
 
 Playlists use a predicate DSL to control when they are shown. The predicate is a boolean expression using these variables:
 
-$DATE    - Current date as Unix timestamp in milliseconds $TIME    - Time of day in ms since midnight (0-86400000) $WEEKDAY - Day of week (0=Sun, 1=Mon, ..., 6=Sat)
+$DATE    - Current date as Unix timestamp in milliseconds $TIME    - Time of day in ms since midnight (0-86400000) $WEEKDAY - Day of week (0=Mon, 1=Tue, ..., 6=Sun)
 
-Operators: =, <=, >=, <, >, AND, OR, NOT Special: BETWEEN {min, max}, IN {val1, val2, ...}
+Operators: $DATE takes <=, = or >=; $TIME takes <=, >= or BETWEEN {min, max}; $WEEKDAY takes IN {d1, d2, ...}. Combine them with AND, OR, NOT and parentheses. TRUE and FALSE are also valid.
 
 Time reference (ms): 32400000=9AM, 43200000=12PM, 61200000=5PM
 
-Examples: TRUE                                    - Always show $WEEKDAY IN {1, 2, 3, 4, 5}             - Weekdays only $TIME BETWEEN {32400000, 61200000}     - 9 AM to 5 PM NOT $WEEKDAY IN {0, 6}                  - Exclude weekends
+Examples: TRUE                                    - Always show $WEEKDAY IN {0, 1, 2, 3, 4}             - Weekdays only $TIME BETWEEN {32400000, 61200000}     - 9 AM to 5 PM NOT $WEEKDAY IN {5, 6}                  - Exclude weekends
 
 **Usage:** `screenly playlist create <TITLE> [PREDICATE]`
 
@@ -339,18 +339,22 @@ Examples: TRUE                                    - Always show $WEEKDAY IN {1, 
    Variables:
      $DATE    - Unix timestamp in milliseconds
      $TIME    - Milliseconds since midnight (0-86400000)
-     $WEEKDAY - Day of week (0=Sun, 1=Mon, ..., 6=Sat)
+     $WEEKDAY - Day of week (0=Mon, 1=Tue, ..., 6=Sun)
 
-   Operators: =, <=, >=, <, >, AND, OR, NOT
-   Special: BETWEEN {min, max}, IN {val1, val2, ...}
+   Comparisons:
+     $DATE <= n, $DATE = n, $DATE >= n
+     $TIME <= n, $TIME >= n, $TIME BETWEEN {min, max}
+     $WEEKDAY IN {d1, d2, ...}
+
+   Combine them with AND, OR, NOT and parentheses. TRUE and FALSE are also valid.
 
    Time reference: 32400000=9AM, 43200000=12PM, 61200000=5PM, 72000000=8PM
 
    Examples:
      TRUE                                - Always show
-     $WEEKDAY IN {1, 2, 3, 4, 5}         - Weekdays only
+     $WEEKDAY IN {0, 1, 2, 3, 4}         - Weekdays only
      $TIME BETWEEN {32400000, 61200000}  - 9 AM to 5 PM
-     NOT $WEEKDAY IN {0, 6}              - Exclude weekends
+     NOT $WEEKDAY IN {5, 6}              - Exclude weekends
 
    Default: TRUE
 
