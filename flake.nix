@@ -25,7 +25,9 @@
       overlays.default = final: _prev:
         let
           inherit ((builtins.fromTOML (builtins.readFile ./Cargo.toml)).package) version;
-          inherit (final) openssl perl pkg-config stdenv lib darwin rustPlatform;
+          inherit (final) openssl perl pkg-config lib;
+          # Match rust-version in Cargo.toml; nixpkgs' default rustPlatform can lag behind.
+          inherit (final.rustPackages_1_100) rustPlatform;
         in
         {
           screenly-cli = rustPlatform.buildRustPackage rec {
@@ -41,13 +43,10 @@
               perl
             ];
 
+            # The default Darwin SDK already provides the system frameworks;
+            # the darwin.apple_sdk stubs have been removed from nixpkgs.
             buildInputs = [
               openssl
-            ] ++ lib.optionals stdenv.isDarwin [
-              darwin.apple_sdk.frameworks.CoreFoundation
-              darwin.apple_sdk.frameworks.CoreServices
-              darwin.apple_sdk.frameworks.Security
-              darwin.apple_sdk.frameworks.SystemConfiguration
             ];
 
             meta = {

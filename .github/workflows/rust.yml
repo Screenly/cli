@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rust: [latest, 1.88.0]
+        rust: [latest, 1.100.1]
 
     steps:
       - name: Checkout code

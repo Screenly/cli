@@ -52,7 +52,8 @@ pub fn generate_signature(path: &Path) -> Result<Signature, CommandError> {
 }
 
 pub fn checksum(chunk: &[u8]) -> Vec<u8> {
-    let hash_result = sha1::Sha1::digest(chunk);
+    // sha1 0.10 implements digest 0.10's `Digest`, not the 0.11 one sha2 re-exports.
+    let hash_result = <sha1::Sha1 as sha1::Digest>::digest(chunk);
     hash_result.to_vec()
 }
 
