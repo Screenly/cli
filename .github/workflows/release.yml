@@ -293,7 +293,9 @@ jobs:
             org.opencontainers.image.licenses=MIT
 
       # buildx attaches its provenance attestation to the per-arch image;
-      # imagetools create carries it into the multi-arch index.
+      # imagetools create carries it into the multi-arch index. OCI media
+      # types are forced because the index gets annotations, which
+      # imagetools create rejects for Docker manifest lists.
       - name: Build and push by digest
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -301,7 +303,7 @@ jobs:
           context: .
           platforms: linux/${{ matrix.arch }}
           labels: ${{ steps.meta.outputs.labels }}
-          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
 
       - name: Export digest
         env:
