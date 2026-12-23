@@ -49,8 +49,7 @@ impl AssetCommand {
             .send()?;
 
         if response.status() != StatusCode::CREATED {
-            let status = response.status().as_u16();
-            return Err(CommandError::WrongResponseStatus(status));
+            return Err(CommandError::from_response(response));
         }
 
         Ok(Assets::new(serde_json::from_str(&response.text()?)?))
@@ -94,8 +93,7 @@ impl AssetCommand {
             .send()?;
 
         if response.status() != StatusCode::CREATED {
-            let status = response.status().as_u16();
-            return Err(CommandError::WrongResponseStatus(status));
+            return Err(CommandError::from_response(response));
         }
 
         Ok(Assets::new(serde_json::from_str(&response.text()?)?))
@@ -542,5 +540,26 @@ mod tests {
         patch_mock.assert();
 
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_add_asset_when_token_lacks_scope_should_return_api_message() {
+        let mock_server = MockServer::start();
+        mock_server.mock(|when, then| {
+            when.method(POST).path("/v4/assets");
+            then.status(403).json_body(
+                json!({"detail": "API token lacks the apps:write or content:write scope"}),
+            );
+        });
+
+        let config = Config::new(mock_server.base_url());
+        let authentication = Authentication::new_with_config(config, "token");
+        let command = AssetCommand::new(authentication);
+        let error = command.add("https://example.com", "Example").unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "API token lacks the apps:write or content:write scope"
+        );
     }
 }

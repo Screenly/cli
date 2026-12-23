@@ -106,7 +106,7 @@ impl Api {
     ) -> Result<DeployPreview, CommandError> {
         let (status, body) = self.post_deploy(app_id, "deploy/preview", payload)?;
         if status != StatusCode::OK {
-            return Err(CommandError::WrongResponseStatus(status.as_u16()));
+            return Err(CommandError::from_response_body(status, &body.to_string()));
         }
 
         Ok(serde_json::from_value(body)?)
@@ -166,18 +166,45 @@ impl Api {
             StatusCode::NOT_FOUND => Err(CommandError::AppNotFound(format!(
                 "Edge App with ID '{app_id}' not found."
             ))),
-            _ => {
-                let body = response.text().unwrap_or_default();
-                debug!("Response: {body}");
-                Err(CommandError::WrongResponseStatus(status.as_u16()))
-            }
+            _ => Err(CommandError::from_response(response)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::OutstandingFiles;
+    use httpmock::Method::POST;
+    use httpmock::MockServer;
+    use serde_json::json;
+
+    use super::*;
+    use crate::authentication::{Authentication, Config};
+
+    #[test]
+    fn test_deploy_preview_when_api_rejects_it_should_return_api_message() {
+        let mock_server = MockServer::start();
+        mock_server.mock(|when, then| {
+            when.method(POST)
+                .path("/v3/edge-apps/app-id/deploy/preview");
+            then.status(409)
+                .json_body(json!({"message": "Another deploy is in progress"}));
+        });
+        let api = Api {
+            authentication: Authentication::new_with_config(
+                Config::new(mock_server.base_url()),
+                "token",
+            ),
+        };
+        let payload = DeployPayload {
+            manifest: json!({}),
+            file_tree: HashMap::new(),
+            delete_missing_settings: false,
+        };
+
+        let error = api.deploy_preview("app-id", &payload).unwrap_err();
+
+        assert_eq!(error.to_string(), "Another deploy is in progress");
+    }
 
     #[test]
     fn test_outstanding_files_when_empty_should_still_describe_itself() {

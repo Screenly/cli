@@ -43,7 +43,9 @@ impl PlaylistCommand {
         )?);
         let mut field = String::new();
         if let Some(pl) = playlists.value.as_array() {
-            field = pl[0]
+            field = pl
+                .first()
+                .ok_or_else(|| CommandError::PlaylistNotFound(uuid.to_string()))?
                 .get(field_name)
                 .ok_or(CommandError::MissingField)?
                 .as_str()
@@ -578,5 +580,21 @@ mod tests {
         get_mock.assert_calls(2);
         get_items_mock.assert();
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_get_playlist_file_when_playlist_is_missing_should_return_error() {
+        let mock_server = MockServer::start();
+        mock_server.mock(|when, then| {
+            when.method(GET).path("/v4/playlists");
+            then.status(200).json_body(json!([]));
+        });
+
+        let config = Config::new(mock_server.base_url());
+        let authentication = Authentication::new_with_config(config, "token");
+        let command = PlaylistCommand::new(authentication);
+        let error = command.get_playlist_file("missing-id").unwrap_err();
+
+        assert_eq!(error.to_string(), "Playlist not found: missing-id");
     }
 }
