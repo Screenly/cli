@@ -244,7 +244,7 @@ This project follows [Calendar Versioning](https://calver.org/) (`YY.M.MICRO` = 
 1. **Prepare the release:**
   - Figure out the version: use the current two-digit year and month, and check existing tags/branches for that year and month (`git tag -l "v$(date +%y).$(date +%-m).*"`) to pick the next `MICRO` — `0` if none exist yet for this month, otherwise the highest existing `MICRO` plus one.
   - Create a release branch (e.g., `release-YY.M.MICRO`, like `release-26.8.0`).
-  - Update the version in `Cargo.toml`, `action.yml`, and `Dockerfile`
+  - Update the version in `Cargo.toml` and `action.yml`
   - Run `cargo build` to update `Cargo.lock` with the new version
 
 2. **Create and merge the pull request:**

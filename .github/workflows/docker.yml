@@ -1,0 +1,110 @@
+name: Docker image
+
+# Checks the container image on pull requests without publishing anything:
+# builds the static musl binaries the same way release.yml does, then builds
+# and runs the image natively on an amd64 and an arm64 runner.
+
+on:
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/docker.yml"
+      - ".github/workflows/release.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  binary:
+    name: binary (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install Rust
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update --target "$TARGET"
+          rustup default stable
+
+      - name: Build with cross
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cargo install cross
+          cross build --release --target "$TARGET"
+
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tar czf "screenly-cli-${TARGET}.tar.gz" -C "target/${TARGET}/release" screenly
+
+      - name: Upload binary
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: screenly-cli-${{ matrix.target }}
+          path: screenly-cli-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  image:
+    name: image (${{ matrix.arch }})
+    needs: binary
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Download binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: screenly-cli-${{ matrix.target }}
+
+      # Same layout the release workflow prepares before building.
+      - name: Prepare build context
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          mkdir -p "dist/${ARCH}"
+          tar xzf "screenly-cli-${TARGET}.tar.gz" -C "dist/${ARCH}"
+          file "dist/${ARCH}/screenly"
+
+      - name: Build image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: docker buildx build --platform "linux/${ARCH}" --load -t screenly-cli:ci .
+
+      - name: Check image
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          actual=$(docker image inspect screenly-cli:ci --format '{{.Architecture}}')
+          if [[ "$actual" != "$ARCH" ]]; then
+            echo "::error::Image architecture is ${actual}, expected ${ARCH}"
+            exit 1
+          fi
+          docker run --rm screenly-cli:ci --version
+          docker run --rm screenly-cli:ci --help > /dev/null

@@ -42,6 +42,11 @@ jobs:
             os: ubuntu-22.04
             rust: stable
             target: aarch64-unknown-linux-gnu
+          # Static binary for the linux/arm64 container image.
+          - build: linux-musl-arm64
+            os: ubuntu-22.04
+            rust: stable
+            target: aarch64-unknown-linux-musl
           - build: linux-armhf
             os: ubuntu-22.04
             rust: stable
@@ -211,24 +216,139 @@ jobs:
             gh release upload "$TAG" "${files[@]}" --clobber
           fi
 
+  # Build each architecture natively on its own runner (no QEMU) and push it
+  # to GHCR by digest only. The multi-arch manifest, the tags, the Docker Hub
+  # mirror and the signatures are all created from these digests in
+  # publish-docker-image below.
   build-docker-image:
+    name: docker (${{ matrix.arch }})
+    needs: build-release
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      # gh release download.
+      contents: read
+      # Push to ghcr.io with the workflow's GITHUB_TOKEN.
+      packages: write
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    env:
+      GHCR_IMAGE: ghcr.io/screenly/cli
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # Package the binary published on this release, not a rebuild. Release
+      # assets can be replaced after upload, so check the asset against the
+      # Sigstore bundle build-release signed it with before using it.
+      - name: Download and verify release binary
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          asset="screenly-cli-${TARGET}.tar.gz"
+          download="${RUNNER_TEMP}/release-asset"
+          mkdir -p "$download" "dist/${ARCH}"
+          gh release download "$TAG" -D "$download" -p "$asset" -p "${asset}.bundle"
+          cosign verify-blob \
+            --bundle "${download}/${asset}.bundle" \
+            --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            "${download}/${asset}"
+          tar xzf "${download}/${asset}" -C "dist/${ARCH}"
+          file "dist/${ARCH}/screenly"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.GHCR_IMAGE }}
+          labels: |
+            org.opencontainers.image.title=Screenly CLI
+            org.opencontainers.image.description=Command line interface for Screenly
+            org.opencontainers.image.licenses=MIT
+
+      # buildx attaches its provenance attestation to the per-arch image;
+      # imagetools create carries it into the multi-arch index. OCI media
+      # types are forced because the index gets annotations, which
+      # imagetools create rejects for Docker manifest lists.
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/${{ matrix.arch }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.GHCR_IMAGE }},push-by-digest=true,name-canonical=true,oci-mediatypes=true,push=true
+
+      - name: Export digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: digests-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          # publish-docker-image waits for the master environment approval,
+          # which can take up to 30 days before GitHub fails the job.
+          retention-days: 30
+
+  publish-docker-image:
+    # Only this job uses the master environment (Docker Hub credentials), so a
+    # release still needs a single deployment approval.
     environment: master
     name: docker
-    needs: build-release
+    needs: build-docker-image
     runs-on: ubuntu-latest
     permissions:
       contents: read
       # Push to ghcr.io with the workflow's GITHUB_TOKEN.
       packages: write
-      # Keyless cosign signing via GitHub OIDC (Sigstore Fulcio + Rekor).
+      # Keyless cosign signing and build provenance attestation via GitHub OIDC.
       id-token: write
+      attestations: write
     env:
       # GHCR is the primary registry; Docker Hub is kept as a mirror.
       GHCR_IMAGE: ghcr.io/screenly/cli
       DOCKERHUB_IMAGE: screenly/cli
+      DOCKER_METADATA_ANNOTATIONS_LEVELS: index
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Download digests
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
 
       - name: Install cosign
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -259,42 +379,104 @@ jobs:
           tags: |
             type=raw,value=${{ github.ref_name }}
             type=raw,value=latest
-          labels: |
+          annotations: |
             org.opencontainers.image.title=Screenly CLI
             org.opencontainers.image.description=Command line interface for Screenly
             org.opencontainers.image.licenses=MIT
 
-      # One build, pushed to both registries, so every tag shares the same digest.
-      - name: Build and push container
-        id: build
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/amd64
-          push: true
-          build-args: |
-            RELEASE=${{ github.ref_name }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-
-      # Sign by digest (never by mutable tag) in both registries. Signing is
-      # keyless: the certificate identity is this workflow at the release tag.
-      - name: Sign container image
+      # Combine the per-arch images into one multi-arch index on GHCR, then
+      # copy that index verbatim to Docker Hub, so both registries serve the
+      # same digest under the same tags.
+      - name: Create multi-arch manifest
+        id: manifest
+        working-directory: ${{ runner.temp }}/digests
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          META_JSON: ${{ steps.meta.outputs.json }}
+          ANNOTATIONS: ${{ steps.meta.outputs.annotations }}
+          TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          cosign sign --yes "${GHCR_IMAGE}@${DIGEST}"
-          cosign sign --yes "${DOCKERHUB_IMAGE}@${DIGEST}"
+          tag_args() {
+            jq -r --arg image "$1" '.tags[] | select(startswith($image + ":")) | "-t\n" + .' <<< "$META_JSON"
+          }
+
+          mapfile -t ghcr_tags < <(tag_args "$GHCR_IMAGE")
+          annotation_args=()
+          while IFS= read -r annotation; do
+            [[ -n "$annotation" ]] && annotation_args+=(--annotation "$annotation")
+          done <<< "$ANNOTATIONS"
+          sources=()
+          for digest in *; do sources+=("${GHCR_IMAGE}@sha256:${digest}"); done
+          if (( ${#sources[@]} != 2 )); then
+            echo "::error::Expected 2 per-arch digests, got ${#sources[@]}"
+            exit 1
+          fi
+
+          docker buildx imagetools create "${ghcr_tags[@]}" "${annotation_args[@]}" "${sources[@]}"
+          ghcr_digest=$(docker buildx imagetools inspect "${GHCR_IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+
+          # Copy each per-arch image (manifests, layers, attestations) to
+          # Docker Hub by digest first, without tagging it, so the mirror does
+          # not depend on the index copy pulling in its children.
+          for digest in *; do
+            docker buildx imagetools create \
+              -t "docker.io/${DOCKERHUB_IMAGE}@sha256:${digest}" \
+              "${GHCR_IMAGE}@sha256:${digest}"
+            docker buildx imagetools inspect "docker.io/${DOCKERHUB_IMAGE}@sha256:${digest}" > /dev/null
+          done
+
+          mapfile -t dockerhub_tags < <(tag_args "$DOCKERHUB_IMAGE")
+          docker buildx imagetools create "${dockerhub_tags[@]}" "${GHCR_IMAGE}@${ghcr_digest}"
+          dockerhub_digest=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
+
+          docker buildx imagetools inspect "${GHCR_IMAGE}@${ghcr_digest}"
+          # Copying a single index with no annotations pushes its original
+          # bytes, so both registries must serve the same digest. Anything else
+          # means the mirror is not the image we built: fail before signing.
+          if [[ "$ghcr_digest" != "$dockerhub_digest" ]]; then
+            echo "::error::Docker Hub digest ${dockerhub_digest} differs from GHCR ${ghcr_digest}"
+            exit 1
+          fi
+          echo "ghcr_digest=${ghcr_digest}" >> "$GITHUB_OUTPUT"
+          echo "dockerhub_digest=${dockerhub_digest}" >> "$GITHUB_OUTPUT"
+
+      # Sign the multi-arch index by digest (never by mutable tag) in both
+      # registries. Signing is keyless: the certificate identity is this
+      # workflow at the release tag.
+      - name: Sign container image
+        env:
+          GHCR_DIGEST: ${{ steps.manifest.outputs.ghcr_digest }}
+          DOCKERHUB_DIGEST: ${{ steps.manifest.outputs.dockerhub_digest }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "${GHCR_IMAGE}@${GHCR_DIGEST}"
+          cosign sign --yes "${DOCKERHUB_IMAGE}@${DOCKERHUB_DIGEST}"
 
       - name: Verify container image signature
         env:
-          DIGEST: ${{ steps.build.outputs.digest }}
+          GHCR_DIGEST: ${{ steps.manifest.outputs.ghcr_digest }}
+          DOCKERHUB_DIGEST: ${{ steps.manifest.outputs.dockerhub_digest }}
         run: |
           set -euo pipefail
-          for image in "${GHCR_IMAGE}" "${DOCKERHUB_IMAGE}"; do
+          for ref in "${GHCR_IMAGE}@${GHCR_DIGEST}" "${DOCKERHUB_IMAGE}@${DOCKERHUB_DIGEST}"; do
             cosign verify \
               --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF}" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-              "${image}@${DIGEST}" > /dev/null
+              "${ref}" > /dev/null
           done
+
+      # GitHub build provenance for the multi-arch index, stored with the
+      # repository's attestations and pushed next to the image in each registry.
+      - name: Attest container image (GHCR)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ env.GHCR_IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.ghcr_digest }}
+          push-to-registry: true
+
+      - name: Attest container image (Docker Hub)
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: docker.io/${{ env.DOCKERHUB_IMAGE }}
+          subject-digest: ${{ steps.manifest.outputs.dockerhub_digest }}
+          push-to-registry: true
