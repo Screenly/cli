@@ -416,8 +416,12 @@ jobs:
           dockerhub_digest=$(docker buildx imagetools inspect "${DOCKERHUB_IMAGE}:${TAG}" --format '{{json .Manifest}}' | jq -r .digest)
 
           docker buildx imagetools inspect "${GHCR_IMAGE}@${ghcr_digest}"
+          # Copying a single index with no annotations pushes its original
+          # bytes, so both registries must serve the same digest. Anything else
+          # means the mirror is not the image we built: fail before signing.
           if [[ "$ghcr_digest" != "$dockerhub_digest" ]]; then
-            echo "::warning::Docker Hub digest ${dockerhub_digest} differs from GHCR ${ghcr_digest}; each is signed separately."
+            echo "::error::Docker Hub digest ${dockerhub_digest} differs from GHCR ${ghcr_digest}"
+            exit 1
           fi
           echo "ghcr_digest=${ghcr_digest}" >> "$GITHUB_OUTPUT"
           echo "dockerhub_digest=${dockerhub_digest}" >> "$GITHUB_OUTPUT"
