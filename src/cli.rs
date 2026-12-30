@@ -29,9 +29,34 @@ fn get_authentication_error_message(e: &AuthenticationError) -> String {
         AuthenticationError::Io(io_err) if io_err.kind() == std::io::ErrorKind::NotFound => {
             "Not logged in. Please run `screenly login` first to authenticate.".to_string()
         }
-        _ => {
-            format!("Authentication error: {e}. Please run `screenly login` to authenticate.")
+        _ => format!(
+            "Authentication error: {}. Please run `screenly login` to authenticate.",
+            error_chain(e)
+        ),
+    }
+}
+
+/// Joins an error's message with the messages of its causes, skipping a cause
+/// whose message the error already includes.
+fn error_chain(e: &dyn std::error::Error) -> String {
+    let mut message = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        let cause_message = cause.to_string();
+        if !message.contains(&cause_message) {
+            message = format!("{message}: {cause_message}");
         }
+        source = cause.source();
+    }
+    message
+}
+
+/// Describes a command error for the user, with its causes, and tells them to
+/// log in when the error is about authentication.
+fn describe_error(e: &CommandError) -> String {
+    match e {
+        CommandError::Authentication(auth_error) => get_authentication_error_message(auth_error),
+        _ => error_chain(e),
     }
 }
 
@@ -491,7 +516,7 @@ pub fn handle_command_execution_result<T: Formatter>(
                     )
                 }
                 _ => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                 }
             }
             std::process::exit(1);
@@ -568,7 +593,7 @@ pub fn handle_cli(cli: &Cli) {
                         std::process::exit(1);
                     }
                     _ => {
-                        error!("Error occurred: {e:?}");
+                        error!("Error occurred: {}", error_chain(&e));
                         std::process::exit(1);
                     }
                 },
@@ -654,7 +679,7 @@ pub fn handle_cli_screen_command(command: &ScreenCommands, output: OutputFormat)
                     }
                 }
                 Err(e) => {
-                    error!("Error occurred: {e}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -665,7 +690,7 @@ pub fn handle_cli_screen_command(command: &ScreenCommands, output: OutputFormat)
                     std::process::exit(0);
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -693,7 +718,11 @@ pub fn handle_cli_playlist_command(command: &PlaylistCommands, output: OutputFor
                 println!("Playlist deleted successfully.");
             }
             Err(e) => {
-                eprintln!("Error occurred when deleting playlist: {e:?}")
+                eprintln!(
+                    "Error occurred when deleting playlist: {}",
+                    describe_error(&e)
+                );
+                std::process::exit(1);
             }
         },
         PlaylistCommands::Append {
@@ -737,7 +766,11 @@ pub fn handle_cli_playlist_command(command: &PlaylistCommands, output: OutputFor
                     println!("Playlist updated successfully.");
                 }
                 Err(e) => {
-                    eprintln!("Error occurred when updating playlist: {e:?}")
+                    eprintln!(
+                        "Error occurred when updating playlist: {}",
+                        describe_error(&e)
+                    );
+                    std::process::exit(1);
                 }
             }
         }
@@ -781,7 +814,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     }
                 }
                 Err(e) => {
-                    error!("Error occurred: {e}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -791,7 +824,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     std::process::exit(0);
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -807,7 +840,10 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                         }
                     },
                     Err(e) => {
-                        error!("Failed to retrieve JS injection code. Error: {e}");
+                        error!(
+                            "Failed to retrieve JS injection code. Error: {}",
+                            error_chain(&e)
+                        );
                         std::process::exit(1);
                     }
                 }
@@ -826,7 +862,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     info!("Asset updated successfully.");
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -837,7 +873,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     info!("Asset updated successfully.");
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -852,7 +888,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     info!("Asset updated successfully.");
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -863,7 +899,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     info!("Asset updated successfully.");
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -877,7 +913,7 @@ pub fn handle_cli_asset_command(command: &AssetCommands, output: OutputFormat) {
                     info!("Asset updated successfully.");
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -899,7 +935,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
             let manifest_path = match transform_edge_app_path_to_manifest(path) {
                 Ok(path) => path,
                 Err(e) => {
-                    eprintln!("Failed to create Edge App: {e}.");
+                    eprintln!("Failed to create Edge App: {}.", describe_error(&e));
                     std::process::exit(1);
                 }
             };
@@ -919,7 +955,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     println!("Edge App successfully created.");
                 }
                 Err(e) => {
-                    eprintln!("Failed to publish Edge App manifest: {e}.");
+                    eprintln!(
+                        "Failed to publish Edge App manifest: {}.",
+                        describe_error(&e)
+                    );
                     std::process::exit(1);
                 }
             }
@@ -942,7 +981,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                 None => println!("Edge App is already up to date."),
             },
             Err(e) => {
-                eprintln!("Failed to upload Edge App: {e}.");
+                eprintln!("Failed to upload Edge App: {}.", describe_error(&e));
                 std::process::exit(1);
             }
         },
@@ -964,7 +1003,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                         println!("Edge App setting successfully set.");
                     }
                     Err(e) => {
-                        eprintln!("Failed to set Edge App setting: {e}");
+                        eprintln!("Failed to set Edge App setting: {}", describe_error(&e));
                         std::process::exit(1);
                     }
                 }
@@ -974,7 +1013,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
             let actual_app_id = match edge_app_command.get_app_id(path.clone()) {
                 Ok(id) => id,
                 Err(e) => {
-                    error!("Error calling delete Edge App: {e}");
+                    error!("Error calling delete Edge App: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             };
@@ -988,7 +1027,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     }
                 }
                 Err(e) => {
-                    error!("Error occurred: {e}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -1000,7 +1039,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     let manifest_path = match transform_edge_app_path_to_manifest(path) {
                         Ok(path) => path,
                         Err(e) => {
-                            eprintln!("Failed to delete Edge App: {e}.");
+                            eprintln!("Failed to delete Edge App: {}.", describe_error(&e));
                             std::process::exit(1);
                         }
                     };
@@ -1011,7 +1050,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                                 println!("App id cleared from manifest.");
                             }
                             Err(e) => {
-                                error!("Error occurred while clearing manifest: {e}");
+                                error!(
+                                    "Error occurred while clearing manifest: {}",
+                                    describe_error(&e)
+                                );
                                 std::process::exit(1);
                             }
                         }
@@ -1021,7 +1063,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     std::process::exit(0);
                 }
                 Err(e) => {
-                    error!("Error occurred: {e:?}");
+                    error!("Error occurred: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -1030,7 +1072,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
             let actual_app_id = match edge_app_command.get_app_id(path.clone()) {
                 Ok(id) => id,
                 Err(e) => {
-                    error!("Error renaming Edge App: {e}");
+                    error!("Error renaming Edge App: {}", describe_error(&e));
                     std::process::exit(1);
                 }
             };
@@ -1039,7 +1081,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     println!("Edge App successfully renamed.");
                 }
                 Err(e) => {
-                    eprintln!("Failed to rename Edge App: {e}.");
+                    eprintln!("Failed to rename Edge App: {}.", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -1059,7 +1101,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                 let manifest_path = match transform_edge_app_path_to_manifest(path) {
                     Ok(path) => path,
                     Err(e) => {
-                        eprintln!("Failed to generate mock data: {e}.");
+                        eprintln!("Failed to generate mock data: {}.", describe_error(&e));
                         std::process::exit(1);
                     }
                 };
@@ -1067,7 +1109,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                 match edge_app_command.generate_mock_data(&manifest_path) {
                     Ok(_) => std::process::exit(0),
                     Err(e) => {
-                        eprintln!("Mock data generation failed: {e}.");
+                        eprintln!("Mock data generation failed: {}.", describe_error(&e));
                         std::process::exit(1);
                     }
                 }
@@ -1089,7 +1131,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
             let manifest_path = match transform_edge_app_path_to_manifest(path) {
                 Ok(path) => path,
                 Err(e) => {
-                    eprintln!("Failed to validate manifest file: {e}.");
+                    eprintln!("Failed to validate manifest file: {}.", describe_error(&e));
                     std::process::exit(1);
                 }
             };
@@ -1098,14 +1140,17 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     println!("Manifest file is valid.");
                 }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
             let instance_manifest_path = match transform_instance_path_to_instance_manifest(path) {
                 Ok(path) => path,
                 Err(e) => {
-                    eprintln!("Failed to build instance manifest filepath: {e}.");
+                    eprintln!(
+                        "Failed to build instance manifest filepath: {}.",
+                        describe_error(&e)
+                    );
                     std::process::exit(1);
                 }
             };
@@ -1120,7 +1165,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     println!("Instance manifest file is valid.");
                 }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -1128,14 +1173,20 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
             let manifest = match EdgeAppManifest::new(&manifest_path) {
                 Ok(manifest) => manifest,
                 Err(e) => {
-                    eprintln!("Failed to validate Edge App manifest file: {e}.");
+                    eprintln!(
+                        "Failed to validate Edge App manifest file: {}.",
+                        describe_error(&e)
+                    );
                     std::process::exit(1);
                 }
             };
             let instance_manifest = match InstanceManifest::new(&instance_manifest_path) {
                 Ok(manifest) => manifest,
                 Err(e) => {
-                    eprintln!("Failed to validate Edge App instance manifest file: {e}.");
+                    eprintln!(
+                        "Failed to validate Edge App instance manifest file: {}.",
+                        describe_error(&e)
+                    );
                     std::process::exit(1);
                 }
             };
@@ -1145,7 +1196,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     println!("Manifest dependencies are valid.");
                 }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", describe_error(&e));
                     std::process::exit(1);
                 }
             }
@@ -1155,7 +1206,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                 let actual_app_id = match edge_app_command.get_app_id(path.clone()) {
                     Ok(id) => id,
                     Err(e) => {
-                        error!("Error calling list instances: {e}");
+                        error!("Error calling list instances: {}", describe_error(&e));
                         std::process::exit(1);
                     }
                 };
@@ -1168,7 +1219,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                 let actual_app_id = match edge_app_command.get_app_id(path.clone()) {
                     Ok(id) => id,
                     Err(e) => {
-                        error!("Error calling create instance: {e}");
+                        error!("Error calling create instance: {}", describe_error(&e));
                         std::process::exit(1);
                     }
                 };
@@ -1181,7 +1232,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     match transform_instance_path_to_instance_manifest(path) {
                         Ok(path) => path,
                         Err(e) => {
-                            eprintln!("Failed to create Edge App instance: {e}.");
+                            eprintln!(
+                                "Failed to create Edge App instance: {}.",
+                                describe_error(&e)
+                            );
                             std::process::exit(1);
                         }
                     };
@@ -1195,7 +1249,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                         println!("Edge App instance successfully created.");
                     }
                     Err(e) => {
-                        eprintln!("Failed to create Edge App instance: {e}.");
+                        eprintln!(
+                            "Failed to create Edge App instance: {}.",
+                            describe_error(&e)
+                        );
                         std::process::exit(1);
                     }
                 }
@@ -1205,7 +1262,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                     match edge_app_command.get_installation_id(path.clone()) {
                         Ok(_installation_id) => _installation_id,
                         Err(e) => {
-                            error!("Error calling delete setting: {e}");
+                            error!("Error calling delete setting: {}", describe_error(&e));
                             std::process::exit(1);
                         }
                     };
@@ -1220,7 +1277,7 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                             }
                         },
                         Err(e) => {
-                            eprintln!("Failed to delete Edge App instance: {e:?}");
+                            eprintln!("Failed to delete Edge App instance: {}", describe_error(&e));
                             std::process::exit(1);
                         }
                     };
@@ -1232,7 +1289,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                         println!("Edge App instance successfully deleted.");
                     }
                     Err(e) => {
-                        eprintln!("Failed to delete Edge App instance: {e}.");
+                        eprintln!(
+                            "Failed to delete Edge App instance: {}.",
+                            describe_error(&e)
+                        );
                         std::process::exit(1);
                     }
                 }
@@ -1243,7 +1303,10 @@ pub fn handle_cli_edge_app_command(command: &EdgeAppCommands, output: OutputForm
                         println!("Edge App instance successfully updated.");
                     }
                     Err(e) => {
-                        eprintln!("Failed to update Edge App instance: {e}.");
+                        eprintln!(
+                            "Failed to update Edge App instance: {}.",
+                            describe_error(&e)
+                        );
                         std::process::exit(1);
                     }
                 }
@@ -1333,6 +1396,34 @@ mod tests {
 
         assert!(message.contains("Authentication error"));
         assert!(message.contains("Please run `screenly login` to authenticate"));
+    }
+
+    #[test]
+    fn test_describe_error_for_authentication_error_should_ask_to_log_in() {
+        let error = CommandError::Authentication(AuthenticationError::NoCredentials);
+
+        assert_eq!(
+            describe_error(&error),
+            "Authentication error: no credentials error. Please run `screenly login` to authenticate."
+        );
+    }
+
+    #[test]
+    fn test_describe_error_for_request_error_should_include_cause() {
+        let error =
+            CommandError::Request(reqwest::blocking::get("http://127.0.0.1:1").unwrap_err());
+        let summary = error.to_string();
+
+        let description = describe_error(&error);
+
+        assert!(description.starts_with(&format!("{summary}: ")));
+    }
+
+    #[test]
+    fn test_error_chain_should_not_repeat_cause_already_in_message() {
+        let error = CommandError::Io(std::io::Error::other("disk full"));
+
+        assert_eq!(error_chain(&error), "I/O error: disk full");
     }
 
     #[test]

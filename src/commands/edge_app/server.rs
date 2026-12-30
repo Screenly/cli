@@ -279,7 +279,7 @@ impl EdgeAppCommand {
             "linux" => ("xdg-open", vec![address]),
             _ => {
                 return Err(CommandError::OpenBrowserError(
-                    "Unsupported OS to open browser".to_string(),
+                    "unsupported operating system".to_string(),
                 ))
             }
         };
@@ -290,10 +290,9 @@ impl EdgeAppCommand {
             .expect("Failed to open browser");
 
         if !output.status.success() {
-            return Err(CommandError::OpenBrowserError(format!(
-                "Failed to open browser: {}",
-                std::str::from_utf8(&output.stderr).unwrap()
-            )));
+            return Err(CommandError::OpenBrowserError(
+                String::from_utf8_lossy(&output.stderr).trim().to_string(),
+            ));
         }
 
         Ok(())

@@ -459,11 +459,8 @@ impl EdgeAppCommand {
             .timeout(Duration::from_secs(3600)) // timeout is equal to server timeout
             .send()?;
 
-        let status = response.status();
-        if status != StatusCode::CREATED {
-            let body = response.text().unwrap_or_default();
-            debug!("Response: {body}");
-            return Err(CommandError::WrongResponseStatus(status.as_u16()));
+        if response.status() != StatusCode::CREATED {
+            return Err(CommandError::from_response(response));
         }
 
         let created: serde_json::Value = serde_json::from_str(&response.text()?)?;
