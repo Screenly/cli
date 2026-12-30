@@ -182,7 +182,7 @@ impl CommandError {
     }
 
     pub(crate) fn from_response_body(status: StatusCode, body: &str) -> Self {
-        // v4 endpoints send "message", v3 endpoints send "detail" or "error".
+        // The API sends its message as "message", "detail" or "error", depending on the endpoint.
         const MESSAGE_KEYS: [&str; 3] = ["message", "detail", "error"];
 
         let body: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
