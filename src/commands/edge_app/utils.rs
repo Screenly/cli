@@ -14,6 +14,41 @@ use crate::signature::{generate_signature, sig_to_hex};
 const INSTANCE_FILE_NAME_ENV: &str = "INSTANCE_FILE_NAME";
 const MANIFEST_FILE_NAME_ENV: &str = "MANIFEST_FILE_NAME";
 
+/// Serializes tests that read or change the manifest/instance file name
+/// environment variables, which are process-wide. Re-entrant for the thread
+/// that already holds the lock, so a test can hold it while calling the
+/// transform functions.
+#[cfg(test)]
+pub(crate) mod test_env_lock {
+    use std::cell::Cell;
+    use std::sync::{Mutex, MutexGuard};
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    thread_local! {
+        static HELD: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(crate) struct Guard(Option<MutexGuard<'static, ()>>);
+
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            if self.0.is_some() {
+                HELD.with(|held| held.set(false));
+            }
+        }
+    }
+
+    pub(crate) fn lock() -> Guard {
+        if HELD.with(|held| held.get()) {
+            return Guard(None);
+        }
+        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        HELD.with(|held| held.set(true));
+        Guard(Some(guard))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EdgeAppFile {
     pub(crate) path: String,
@@ -34,6 +69,8 @@ fn is_included(entry: &DirEntry, ignore: &Ignorer) -> bool {
 }
 
 pub fn transform_edge_app_path_to_manifest(path: &Option<String>) -> Result<PathBuf, CommandError> {
+    #[cfg(test)]
+    let _env_lock = test_env_lock::lock();
     let manifest_path = env::var(MANIFEST_FILE_NAME_ENV);
 
     let filename = match manifest_path {
@@ -65,6 +102,8 @@ pub fn transform_edge_app_path_to_manifest(path: &Option<String>) -> Result<Path
 pub fn transform_instance_path_to_instance_manifest(
     path: &Option<String>,
 ) -> Result<PathBuf, CommandError> {
+    #[cfg(test)]
+    let _env_lock = test_env_lock::lock();
     let instance_path = env::var(INSTANCE_FILE_NAME_ENV);
 
     let filename = match instance_path {
@@ -202,23 +241,18 @@ mod tests {
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_instance_path_to_instance_manifest_should_return_current_dir_with_()
     {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let result = transform_instance_path_to_instance_manifest(&None);
         assert!(result.is_ok());
-        assert_eq!(result.unwrap(), dir_path.join("instance.yml"));
+        assert_eq!(
+            result.unwrap(),
+            env::current_dir().unwrap().join("instance.yml")
+        );
     }
 
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_instance_path_to_instance_manifest_when_path_provided_should_return_path_with_instance_manifest(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let dir2 = tempdir().unwrap();
         let dir_path2 = dir2.path();
 
@@ -232,10 +266,6 @@ mod tests {
     #[test]
     fn test_transform_edge_app_instance_path_to_instance_manifest_when_path_provided_is_not_a_dir_should_fail(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let result =
             transform_instance_path_to_instance_manifest(&Some("instance2.yml".to_string()));
         assert!(result.is_err());
@@ -249,13 +279,11 @@ mod tests {
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_instance_path_to_instance_manifest_with_env_instance_override_should_return_overrided_manifest_path(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
+        let _env_lock = test_env_lock::lock();
         temp_env::with_var(INSTANCE_FILE_NAME_ENV, Some("instance2.yml"), || {
             let result = transform_instance_path_to_instance_manifest(&None);
             assert!(result.is_ok());
-            let expected_path = dir_path.join("instance2.yml");
+            let expected_path = env::current_dir().unwrap().join("instance2.yml");
             // Compare only the file names to avoid issues with temp dir path differences
             assert_eq!(
                 result.unwrap().file_name(),
@@ -269,10 +297,7 @@ mod tests {
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_instance_path_to_instance_manifest_with_env_path_instead_of_file_should_fail(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
+        let _env_lock = test_env_lock::lock();
         temp_env::with_var(INSTANCE_FILE_NAME_ENV, Some("folder/instance2.yml"), || {
             let result = transform_instance_path_to_instance_manifest(&None);
             assert!(result.is_err());
@@ -283,23 +308,18 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_should_return_current_dir_with_() {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let result = transform_edge_app_path_to_manifest(&None);
         assert!(result.is_ok());
-        assert_eq!(result.unwrap(), dir_path.join("screenly.yml"));
+        assert_eq!(
+            result.unwrap(),
+            env::current_dir().unwrap().join("screenly.yml")
+        );
     }
 
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_when_path_provided_should_return_path_with_manifest(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let dir2 = tempdir().unwrap();
         let dir_path2 = dir2.path();
 
@@ -312,10 +332,6 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_when_path_provided_is_not_a_dir_should_fail() {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let result = transform_edge_app_path_to_manifest(&Some("screenly2.yml".to_string()));
         assert!(result.is_err());
         assert_eq!(
@@ -328,23 +344,21 @@ mod tests {
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_with_env_instance_override_should_return_overrided_manifest_path(
     ) {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
+        let _env_lock = test_env_lock::lock();
         temp_env::with_var(MANIFEST_FILE_NAME_ENV, Some("screenly2.yml"), || {
             let result = transform_edge_app_path_to_manifest(&None);
             assert!(result.is_ok());
-            assert_eq!(result.unwrap(), dir_path.join("screenly2.yml"));
+            assert_eq!(
+                result.unwrap(),
+                env::current_dir().unwrap().join("screenly2.yml")
+            );
         });
     }
 
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_with_env_path_instead_of_file_should_fail() {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-        assert!(env::set_current_dir(dir_path).is_ok());
-
+        let _env_lock = test_env_lock::lock();
         temp_env::with_var(MANIFEST_FILE_NAME_ENV, Some("folder/screenly2.yml"), || {
             let result = transform_edge_app_path_to_manifest(&None);
             assert!(result.is_err());

@@ -1300,15 +1300,9 @@ mod tests {
     #[test]
     #[cfg_attr(target_os = "macos", ignore)]
     fn test_transform_edge_app_path_to_manifest_without_path_should_return_correct_path() {
-        let dir = tempdir().unwrap();
-        let dir_path = dir.path();
-
-        // Change current directory to tempdir
-        assert!(env::set_current_dir(dir_path).is_ok());
-
         let new_path = transform_edge_app_path_to_manifest(&None).unwrap();
 
-        assert_eq!(new_path, dir_path.join("screenly.yml"));
+        assert_eq!(new_path, env::current_dir().unwrap().join("screenly.yml"));
     }
 
     #[test]

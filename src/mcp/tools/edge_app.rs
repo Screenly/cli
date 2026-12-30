@@ -971,6 +971,7 @@ mod registry_tests {
 
     #[test]
     fn publish_dir_paths_honours_manifest_and_instance_env() {
+        let _env_lock = crate::commands::edge_app::utils::test_env_lock::lock();
         let dir = tempdir().unwrap();
         temp_env::with_vars(
             [
